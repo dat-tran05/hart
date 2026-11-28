@@ -53,7 +53,17 @@ python -m evaluation.profile_mps \
   --output runs/mps-fp16-profile.json
 ```
 
-The primary deployment number is end-to-end time including fallback. The fallback field identifies work to eliminate before claiming a fully MPS-resident path.
+For the local checkpoint, pass `--no-use-ema` when it has no separate EMA file.
+Use `--prompt-count 5 --warmup 2 --trials 3` for three paired trials per
+smoke prompt at batch 1. Each pair uses the same seed, alternates run order,
+and includes one generation without internal profiling barriers.
+Use `untraced_end_to_end` for latency comparisons.
+
+The traced breakdown measures the transformer blocks at each grid scale,
+the residual diffusion sampler and the VAE image decoder. The rest of the
+generation interval includes sampling, heads, conditioning, resize and stage
+timing overhead. CPU resize fallback is part of this remainder. Text encoding
+is separate. The sections sum per trial; separate medians need not sum.
 
 ## Scope
 

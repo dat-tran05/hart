@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import random
+from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -60,7 +61,7 @@ def load_models(model_path: str, text_model_path: str, device: torch.device, dty
     return model, text_model, tokenizer
 
 
-def generate(model: Any, text_model: Any, tokenizer: Any, prompts: list[str], seed: int, device: torch.device, dtype: torch.dtype, max_token_length: int, cfg: float, more_smooth: bool) -> tuple[torch.Tensor, dict[str, float]]:
+def generate(model: Any, text_model: Any, tokenizer: Any, prompts: list[str], seed: int, device: torch.device, dtype: torch.dtype, max_token_length: int, cfg: float, more_smooth: bool, *, stage_timer=nullcontext) -> tuple[torch.Tensor, dict[str, float]]:
     """Generate images and synchronized stage timings, excluding PNG I/O."""
     set_seed(seed)
     autocast_enabled = device.type in {"cuda", "mps"} and dtype == torch.float16
@@ -75,7 +76,7 @@ def generate(model: Any, text_model: Any, tokenizer: Any, prompts: list[str], se
         started = perf_counter()
         output_images = model.autoregressive_infer_cfg(
             B=context_tensor.size(0), label_B=context_tensor.to(dtype), cfg=cfg,
-            g_seed=seed, more_smooth=more_smooth,
+            g_seed=seed, more_smooth=more_smooth, stage_timer=stage_timer,
             context_position_ids=context_position_ids, context_mask=context_mask,
         )
         synchronize(device)

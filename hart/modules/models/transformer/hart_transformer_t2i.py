@@ -5,6 +5,7 @@ This file is adopted and modified from https://github.com/FoundationVision/VAR/b
 
 import math
 import os
+from contextlib import nullcontext
 from functools import partial
 from typing import Optional, Tuple, Union
 
@@ -310,6 +311,7 @@ class HARTForT2I(PreTrainedModel):
         final_stage=0,
         num_maskgit_iters=1,
         decoder_chunk_size=0,
+        stage_timer=nullcontext,
     ) -> torch.Tensor:  # returns reconstructed image (B, 3, H, W) in [0, 1]
         """
         only used for inference, on autoregressive mode
@@ -386,17 +388,17 @@ class HARTForT2I(PreTrainedModel):
             # assert self.attn_bias_for_masking[:, :, last_L:cur_L, :cur_L].sum() == 0, f'AR with {(self.attn_bias_for_masking[:, :, last_L:cur_L, :cur_L] != 0).sum()} / {self.attn_bias_for_masking[:, :, last_L:cur_L, :cur_L].numel()} mask item'
             cond_BD_or_gss = self.shared_ada_lin(cond_BD)
             x = next_token_map
-            AdaLNSelfAttn.forward
-            for b in self.blocks:
-                # Haotian: si used for position embed
-                x = b(
-                    x=x,
-                    cond_BD=cond_BD_or_gss,
-                    attn_bias=None,
-                    si=si,
-                    context_position_ids=context_position_ids,
-                    context_mask=context_mask,
-                )
+            with stage_timer(f"transformer/{pn}"):
+                for b in self.blocks:
+                    # Haotian: si used for position embed
+                    x = b(
+                        x=x,
+                        cond_BD=cond_BD_or_gss,
+                        attn_bias=None,
+                        si=si,
+                        context_position_ids=context_position_ids,
+                        context_mask=context_mask,
+                    )
             logits_BlV = self.get_logits(x, cond_BD)
             if si == self.num_stages_minus_1:
                 last_layer_cond = x
@@ -467,18 +469,19 @@ class HARTForT2I(PreTrainedModel):
             cur_mask = torch.cat([mask_to_pred, mask_to_pred], dim=0)
             cur_mask = cur_mask.nonzero(as_tuple=True)
             x = next_token_map[cur_mask].reshape(2 * B, -1, self.C)
-            for b in self.blocks:
-                # Haotian: si used for position embed
-                # note: m_maskgit makes sure that PEs are correct.
-                x = b(
-                    x=x,
-                    cond_BD=cond_BD_or_gss,
-                    attn_bias=None,
-                    si=len(self.patch_nums) - 1,
-                    m_maskgit=cur_mask,
-                    context_position_ids=context_position_ids,
-                    context_mask=context_mask,
-                )
+            with stage_timer(f"transformer/{self.patch_nums[-1]}"):
+                for b in self.blocks:
+                    # Haotian: si used for position embed
+                    # note: m_maskgit makes sure that PEs are correct.
+                    x = b(
+                        x=x,
+                        cond_BD=cond_BD_or_gss,
+                        attn_bias=None,
+                        si=len(self.patch_nums) - 1,
+                        m_maskgit=cur_mask,
+                        context_position_ids=context_position_ids,
+                        context_mask=context_mask,
+                    )
             logits_BlV = self.get_logits(x, cond_BD)
             last_layer_cond = x
             t = cfg * ratio
@@ -511,9 +514,10 @@ class HARTForT2I(PreTrainedModel):
                 bs, cur_seq_len, _ = last_stage_cond.shape
                 ##### begin baseline sampling #####
                 last_stage_cond = last_stage_cond.reshape(bs * cur_seq_len, -1)
-                h_BChw_diff = self.diffloss.sample(
-                    z=last_stage_cond, temperature=1.0, cfg=t
-                )
+                with stage_timer("residual_diffusion"):
+                    h_BChw_diff = self.diffloss.sample(
+                        z=last_stage_cond, temperature=1.0, cfg=t
+                    )
                 ##### end baseline sampling #####
                 h_BChw_diff = h_BChw_diff.reshape(bs, cur_seq_len, -1)
                 # [B, L, Cvae]
@@ -531,7 +535,8 @@ class HARTForT2I(PreTrainedModel):
 
         for b in self.blocks:
             b.attn.kv_caching(False)
-        return self.decode_latents(f_hat, decoder_chunk_size)
+        with stage_timer("image_decoder"):
+            return self.decode_latents(f_hat, decoder_chunk_size)
 
     def decode_latents(self, latents, chunk_size=0):
         decode = self.vae_proxy[0].fhat_to_img
