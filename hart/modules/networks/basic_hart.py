@@ -965,11 +965,31 @@ class LlamaAttention(nn.Module):
             False  # flash_if_available and memory_efficient_attention is not None
         )
 
+        self.use_static_cache = False
+        self.cache_length = 0
         # only used during inference
         self.caching, self.cached_k, self.cached_v = False, None, None
 
     def kv_caching(self, enable: bool):
+        self.cache_length = 0
         self.caching, self.cached_k, self.cached_v = enable, None, None
+
+    def _append_static_kv(self, k, v, dim):
+        if self.cached_k is None:
+            capacity = sum(pn * pn for pn in self.patch_nums[1:])
+            capacity += self.context_token or self.patch_nums[0] ** 2
+            shape = list(k.shape)
+            shape[dim] = capacity
+            self.cached_k = k.new_empty(shape)
+            self.cached_v = v.new_empty(shape)
+        length = k.size(dim)
+        self.cached_k.narrow(dim, self.cache_length, length).copy_(k)
+        self.cached_v.narrow(dim, self.cache_length, length).copy_(v)
+        self.cache_length += length
+        return (
+            self.cached_k.narrow(dim, 0, self.cache_length),
+            self.cached_v.narrow(dim, 0, self.cache_length),
+        )
 
     # NOTE: attn_bias is None during inference because kv cache is enabled
     # @get_local('attn')
@@ -1113,7 +1133,9 @@ class LlamaAttention(nn.Module):
         ################## Use optimized rotary embedding ##################
 
         if self.caching:
-            if self.cached_k is None:
+            if self.use_static_cache:
+                k, v = self._append_static_kv(k, v, dim_cat)
+            elif self.cached_k is None:
                 self.cached_k = k
                 self.cached_v = v
             else:

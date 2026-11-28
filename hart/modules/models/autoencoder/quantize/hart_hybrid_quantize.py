@@ -1,4 +1,5 @@
 import random
+from functools import lru_cache
 from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -15,9 +16,28 @@ from hart.utils.profiling import profile_event, profiling_enabled
 __all__ = ["HARTHybridQuantizer"]
 
 
+@lru_cache(maxsize=32)
+def _area_weights(input_size, output_size, device):
+    # Adaptive average pooling uses overlapping bins for nondivisible sizes.
+    positions = torch.arange(input_size)
+    bins = torch.arange(output_size)
+    starts = bins * input_size // output_size
+    ends = ((bins + 1) * input_size + output_size - 1) // output_size
+    inside = (positions >= starts[:, None]) & (positions < ends[:, None])
+    return (inside.float() / (ends - starts)[:, None]).to(device)
+
+
+def area_resize_on_device(x, size):
+    rows = _area_weights(x.shape[-2], size, x.device)
+    cols = _area_weights(x.shape[-1], size, x.device)
+    with torch.autocast(device_type=x.device.type, enabled=False):
+        return (rows @ x.float() @ cols.T).to(x.dtype)
+
+
 class HARTHybridQuantizer(VARQuantizer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.use_device_resize = False
 
     def forward(
         self,
@@ -198,26 +218,27 @@ class HARTHybridQuantizer(VARQuantizer):
             )  # conv after upsample
             f_hat.add_(h)
             next_size = patch_nums[si + 1]
-            # MPS cannot area-resize non-divisible dims => use CPU
+            # MPS native area pooling requires divisible dimensions.
             if f_hat.device.type == "mps" and (
                 f_hat.shape[-2] % next_size or f_hat.shape[-1] % next_size
             ):
-                # This MPS compatibility fallback is deliberately measured by
-                # deployment benchmarks so it cannot be hidden in a GPU number.
-                with profile_event(
-                    "mps_cpu_area_interpolate",
-                    source_height=f_hat.shape[-2],
-                    source_width=f_hat.shape[-1],
-                    target_height=next_size,
-                    target_width=next_size,
-                ):
-                    resized = F.interpolate(
-                        f_hat.float().cpu(), size=(next_size, next_size), mode="area"
-                    ).to(device=f_hat.device, dtype=f_hat.dtype)
-                    # The transfer back to MPS is asynchronous. Synchronize only
-                    # when profiling so the recorded fallback duration is honest.
-                    if profiling_enabled():
-                        torch.mps.synchronize()
+                if self.use_device_resize:
+                    resized = area_resize_on_device(f_hat, next_size)
+                else:
+                    with profile_event(
+                        "mps_cpu_area_interpolate",
+                        source_height=f_hat.shape[-2],
+                        source_width=f_hat.shape[-1],
+                        target_height=next_size,
+                        target_width=next_size,
+                    ):
+                        resized = F.interpolate(
+                            f_hat.float().cpu(), size=(next_size, next_size), mode="area"
+                        ).to(device=f_hat.device, dtype=f_hat.dtype)
+                        # The transfer back to MPS is asynchronous. Synchronize only
+                        # when profiling so the recorded fallback duration is honest.
+                        if profiling_enabled():
+                            torch.mps.synchronize()
             else:
                 resized = F.interpolate(
                     f_hat, size=(next_size, next_size), mode="area"

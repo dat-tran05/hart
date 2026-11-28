@@ -309,6 +309,7 @@ class HARTForT2I(PreTrainedModel):
         context_mask: torch.Tensor = None,
         final_stage=0,
         num_maskgit_iters=1,
+        decoder_chunk_size=0,
     ) -> torch.Tensor:  # returns reconstructed image (B, 3, H, W) in [0, 1]
         """
         only used for inference, on autoregressive mode
@@ -530,9 +531,17 @@ class HARTForT2I(PreTrainedModel):
 
         for b in self.blocks:
             b.attn.kv_caching(False)
-        return (
-            self.vae_proxy[0].fhat_to_img(f_hat).add_(1).mul_(0.5)
-        )  # de-normalize, from [-1, 1] to [0, 1]
+        return self.decode_latents(f_hat, decoder_chunk_size)
+
+    def decode_latents(self, latents, chunk_size=0):
+        decode = self.vae_proxy[0].fhat_to_img
+        if chunk_size < 0:
+            raise ValueError("decoder chunk size must be nonnegative")
+        if 0 < chunk_size < latents.size(0):
+            images = torch.cat([decode(part) for part in latents.split(chunk_size)], dim=0)
+        else:
+            images = decode(latents)
+        return images.add_(1).mul_(0.5)
 
     def sample_orders(self, bsz):
         # generate a batch of random generation orders
