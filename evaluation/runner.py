@@ -14,6 +14,7 @@ import torch
 from PIL import Image
 from transformers import AutoModel, AutoTokenizer
 
+from hart.modules.models.transformer import HARTForT2I
 from hart.utils import encode_prompts, llm_system_prompt
 
 
@@ -41,7 +42,7 @@ def resolve_device(name: str) -> torch.device:
 
 
 def load_models(model_path: str, text_model_path: str, device: torch.device, dtype: torch.dtype, use_ema: bool) -> tuple[Any, Any, Any]:
-    model = AutoModel.from_pretrained(model_path)
+    model = HARTForT2I.from_pretrained(model_path)
     if use_ema:
         ema_path = os.path.join(model_path, "ema_model.bin")
         try:
