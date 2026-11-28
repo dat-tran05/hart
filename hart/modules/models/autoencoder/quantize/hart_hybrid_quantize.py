@@ -10,6 +10,7 @@ from torch.nn import functional as F
 from hart.modules.models.autoencoder.quantize.var_quantize_multiple_res import (
     VectorQuantizer2 as VARQuantizer,
 )
+from hart.utils.profiling import profile_event, profiling_enabled
 
 __all__ = ["HARTHybridQuantizer"]
 
@@ -201,9 +202,22 @@ class HARTHybridQuantizer(VARQuantizer):
             if f_hat.device.type == "mps" and (
                 f_hat.shape[-2] % next_size or f_hat.shape[-1] % next_size
             ):
-                resized = F.interpolate(
-                    f_hat.float().cpu(), size=(next_size, next_size), mode="area"
-                ).to(device=f_hat.device, dtype=f_hat.dtype)
+                # This MPS compatibility fallback is deliberately measured by
+                # deployment benchmarks so it cannot be hidden in a GPU number.
+                with profile_event(
+                    "mps_cpu_area_interpolate",
+                    source_height=f_hat.shape[-2],
+                    source_width=f_hat.shape[-1],
+                    target_height=next_size,
+                    target_width=next_size,
+                ):
+                    resized = F.interpolate(
+                        f_hat.float().cpu(), size=(next_size, next_size), mode="area"
+                    ).to(device=f_hat.device, dtype=f_hat.dtype)
+                    # The transfer back to MPS is asynchronous. Synchronize only
+                    # when profiling so the recorded fallback duration is honest.
+                    if profiling_enabled():
+                        torch.mps.synchronize()
             else:
                 resized = F.interpolate(
                     f_hat, size=(next_size, next_size), mode="area"

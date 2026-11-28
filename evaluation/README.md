@@ -1,0 +1,60 @@
+# Apple Silicon evaluation tools
+
+These tools implement the first three deployment-evaluation gates: smoke correctness, FP16/FP32 comparison, and auditing the known MPS-to-CPU interpolation fallback. They assume the HART model and Qwen text-model directories have already been downloaded.
+
+Run these commands from the repository root on an Apple Silicon Mac.
+
+## 1. Smoke correctness
+
+Run every prompt twice. `manifest.json` records dimensions, finite/range checks, image hashes, synchronized text/generation timings, fallback events, and MPS memory. A `false` `deterministic_within_backend` result is a regression to investigate.
+
+```bash
+python -m evaluation.run_smoke \
+  --device mps \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --precision float16 --repeat 2 \
+  --output-dir runs/mps-fp16-smoke
+```
+
+The supplied `prompts/smoke.jsonl` covers a landscape, portrait, object composition, text, and a longer prompt. Add project-specific cases as JSON Lines records with `id`, `prompt`, and `seed` fields.
+
+To compare a known-good CUDA manifest with MPS, use the included image-regression helper. It reports resized RGB cosine similarity, MSE, and PSNR; inspect the paired images too, because exact cross-device pixels are not expected.
+
+```bash
+python -m evaluation.compare_runs \
+  --reference runs/cuda-smoke/manifest.json \
+  --candidate runs/mps-fp16-smoke/manifest.json \
+  --output runs/cuda-vs-mps.json
+```
+
+## 2. Precision comparison
+
+Run the exact same prompt/seed file once in FP16 and once in FP32. Keep EMA, CFG, token limit, and `more_smooth` unchanged. `more_smooth` defaults to `false`, matching the HART implementation's FID/IS benchmark path.
+
+```bash
+python -m evaluation.run_smoke --device mps --precision float16 --repeat 2 \
+  --model-path /path/to/model --text-model-path /path/to/qwen --output-dir runs/mps-fp16
+python -m evaluation.run_smoke --device mps --precision float32 --repeat 2 \
+  --model-path /path/to/model --text-model-path /path/to/qwen --output-dir runs/mps-fp32
+```
+
+Compare `manifest.json` files for success rate, `end_to_end_seconds`, `mps_memory`, and saved image grids. A CUDA run of the same command can later supply a reference set, but exact cross-device pixels are not expected.
+
+## 3. MPS fallback and stage profile
+
+This profile uses `torch.mps.synchronize()` around every measured stage. It reports warm text-encoding and model-generation time separately, MPS allocated/driver memory, and the time/count of `mps_cpu_area_interpolate` events.
+
+```bash
+python -m evaluation.profile_mps \
+  --model-path /path/to/model \
+  --text-model-path /path/to/qwen \
+  --precision float16 --warmup 2 --trials 10 \
+  --output runs/mps-fp16-profile.json
+```
+
+The primary deployment number is end-to-end time including fallback. The fallback field identifies work to eliminate before claiming a fully MPS-resident path.
+
+## Scope
+
+These are development gates, not paper-comparable FID measurements. PNG files are not written inside the timed inference interval. For a later quality benchmark, reuse the manifest schema and lock the checkpoint, EMA choice, precision, CFG, token length, resolution, seeds, and prompt file.
