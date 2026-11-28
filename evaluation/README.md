@@ -58,3 +58,42 @@ The primary deployment number is end-to-end time including fallback. The fallbac
 ## Scope
 
 These are development gates, not paper-comparable FID measurements. PNG files are not written inside the timed inference interval. For a later quality benchmark, reuse the manifest schema and lock the checkpoint, EMA choice, precision, CFG, token length, resolution, seeds, and prompt file.
+
+## Small MJHQ inference experiments
+
+`evaluation/prompts/mjhq-dev20.jsonl` contains two prompts per category, sampled
+from the [official MJHQ-30K metadata](https://huggingface.co/datasets/playgroundai/MJHQ-30K/blob/main/meta_data.json).
+The source image IDs let the dataset team exclude these prompts from the final
+held-out evaluation. Only the metadata is needed to reproduce the selection:
+
+```bash
+python -m evaluation.mjhq_subset meta_data.json --per-category 2 --seed 1 > dev20.jsonl
+```
+
+Start with batch 1. Both runs use identical prompts and generation seeds.
+Each configuration warms up once, samples Metal driver allocation during that
+first batch, then times generation separately. PNG writes and scoring are outside the timer.
+
+```bash
+for mode in baseline resize; do
+  python benchmark_batches.py --prompts evaluation/prompts/mjhq-dev20.jsonl \
+    --batch-sizes 1 --decoder-chunks 1 --trials 3 --experiment "$mode" || break
+done
+```
+
+Each sweep prints its output directory. Compare `median_single_image_seconds`,
+`images_per_second`, and the larger of the two `sampled_peak_driver_gib` values
+in `results.json`. Batch sizes must divide the prompt count. A 40-prompt
+manifest (four per category) supports batches 1, 2, 4 and 8. HART uses the
+first record's seed for each batch, so use identical batching for paired image comparisons.
+
+Score each completed configuration offline with the same CLIP checkpoint:
+
+```bash
+python -m evaluation.score_sweep samples/batch-sweep-EXAMPLE/b1-decode1
+```
+
+`clip.json` reports raw image/text cosine similarity and its mean using CLIP
+ViT-B/32 by default. Keep the scoring convention and checkpoint fixed.
+Compute generation FID on the larger held-out set against its MJHQ reference
+images and report the sample count alongside the score.

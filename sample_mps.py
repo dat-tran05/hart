@@ -1,5 +1,4 @@
 import argparse
-import os
 import statistics
 import time
 from pathlib import Path
@@ -7,9 +6,8 @@ from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image
-from transformers import AutoModel, AutoTokenizer
 
-from hart.modules.models.transformer import HARTForT2I
+from evaluation.runner import load_models as load_evaluation_models
 from hart.utils import encode_prompts, llm_system_prompt
 
 
@@ -31,18 +29,9 @@ def load_models(args):
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    model = AutoModel.from_pretrained(args.model_path)
-    if args.use_ema:
-        model.load_state_dict(
-            torch.load(os.path.join(args.model_path, "ema_model.bin"), map_location="cpu", weights_only=False)
-        )
-    model = model.to(device=device, dtype=dtype)
-    model.vae_proxy[0].to(device=device, dtype=dtype)  # VAE is in a tuple
-    model.eval()
-
-    text_tokenizer = AutoTokenizer.from_pretrained(args.text_model_path)
-    text_model = AutoModel.from_pretrained(args.text_model_path).to(device=device, dtype=dtype)
-    text_model.eval()
+    model, text_model, text_tokenizer = load_evaluation_models(
+        args.model_path, args.text_model_path, device, dtype, args.use_ema
+    )
 
     model.vae_quant_proxy[0].use_device_resize = args.experiment in ("resize", "both")
     for block in model.blocks:
