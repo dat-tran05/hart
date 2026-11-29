@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from hart.modules.networks.mps_rope import apply_packed_rotary
 from hart.modules.networks.utils import DropPath, drop_path
 
 # from visualizer import get_local
@@ -473,6 +474,18 @@ class LlamaRMSNorm(nn.Module):
         return self.weight * hidden_states.to(input_dtype)
 
 
+@functools.cache
+def _mps_rms_tail_shader():
+    return torch.mps.compile_shader("""
+        #pragma clang fp contract(off)
+        kernel void norm_tail(device half *out, const device half *x,
+                              const device float *inv, const device half *weight,
+                              constant uint &width, uint i [[thread_position_in_grid]]) {
+            out[i] = half(float(x[i]) * inv[i / width]) * weight[i % width];
+        }
+    """)
+
+
 class LlamaRMSNormFused(nn.Module):
     # Shang: kwargs for elementwise_affine
     """Root mean square normalization.
@@ -488,8 +501,17 @@ class LlamaRMSNormFused(nn.Module):
         self.weight = nn.Parameter(torch.ones(hidden_size))
         self.variance_epsilon = eps
         self.use_quant = use_quant
+        self.use_fused_mps_tail = False
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if (self.use_fused_mps_tail and torch.is_inference_mode_enabled()
+                and x.device.type == "mps" and x.dtype == self.weight.dtype == torch.float16
+                and x.is_contiguous() and self.weight.is_contiguous() and not self.use_quant):
+            variance = x.float().square().mean(dim=-1, keepdim=True)
+            inv = torch.rsqrt(variance + self.variance_epsilon)
+            out = torch.empty_like(x)
+            _mps_rms_tail_shader().norm_tail(out, x, inv, self.weight, x.shape[-1], threads=x.numel())
+            return out
         out = (
             torch.empty_like(x, dtype=torch.int8)
             if self.use_quant
@@ -726,6 +748,25 @@ class FFN(nn.Module):
         return f"fused_mlp_func={self.fused_mlp_func is not None}"
 
 
+@functools.cache
+def _mps_silu_mul_shader():
+    return torch.mps.compile_shader("""
+        kernel void silu_mul(device half* out, const device half* gate,
+                             const device half* up, uint i [[thread_position_in_grid]]) {
+            float x = float(gate[i]);
+            half activated = half(x / (1.0f + metal::exp(-x)));
+            out[i] = activated * up[i];
+        }
+    """)
+
+
+def _mps_silu_mul(gate, up):
+    # Both inputs are dense FP16 outputs of the MLP's linear projections.
+    out = torch.empty_like(gate)
+    _mps_silu_mul_shader().silu_mul(out, gate, up)
+    return out
+
+
 class LlamaMLP(nn.Module):
     def __init__(
         self,
@@ -744,11 +785,16 @@ class LlamaMLP(nn.Module):
         self.down_proj = nn.Linear(self.hidden_features, self.out_features, bias=False)
         self.act_fn = nn.SiLU()
         self.fused_mlp_func = None
+        self.use_fused_silu_mul = False
 
     def forward(self, x):
-        down_proj = self.down_proj(self.act_fn(self.gate_proj(x)) * self.up_proj(x))
-
-        return down_proj
+        if self.use_fused_silu_mul and torch.is_inference_mode_enabled():
+            gate = self.gate_proj(x)
+            up = self.up_proj(x)
+            if gate.device.type == "mps" and gate.dtype == torch.float16:
+                return self.down_proj(_mps_silu_mul(gate, up))
+            return self.down_proj(self.act_fn(gate) * up)
+        return self.down_proj(self.act_fn(self.gate_proj(x)) * self.up_proj(x))
 
 
 class SelfAttention(nn.Module):
@@ -965,6 +1011,7 @@ class LlamaAttention(nn.Module):
             False  # flash_if_available and memory_efficient_attention is not None
         )
 
+        self.use_fused_rope = False
         self.use_static_cache = False
         self.cache_length = 0
         # only used during inference
@@ -993,20 +1040,11 @@ class LlamaAttention(nn.Module):
 
     # NOTE: attn_bias is None during inference because kv cache is enabled
     # @get_local('attn')
-    def forward(
-        self,
-        x,
-        attn_bias,
-        si=-1,
-        context_position_ids=None,
-        context_mask=None,
-        m_maskgit=None,
-    ):
-        B, L, C = x.shape
+    def rotary_tables(self, v, si, context_position_ids, m_maskgit):
         # [B, L, 2]
         if self.context_token == 0:
             position_ids = get_position_ids(
-                B, self.patch_nums, x.device, si=si, m_maskgit=m_maskgit
+                v.shape[0], self.patch_nums, v.device, si=si, m_maskgit=m_maskgit
             )
         else:
             # text to image
@@ -1015,7 +1053,7 @@ class LlamaAttention(nn.Module):
             # should be 679 tokens for 16x16 latent w/ default 10-stage VAR
             if si == -1:
                 _position_ids = get_position_ids(
-                    B, self.patch_nums[1:], x.device, si=si, m_maskgit=m_maskgit
+                    v.shape[0], self.patch_nums[1:], v.device, si=si, m_maskgit=m_maskgit
                 )
                 # largest position_id
                 position_ids = _position_ids + context_position_ids[:, -1].unsqueeze(
@@ -1023,16 +1061,47 @@ class LlamaAttention(nn.Module):
                 ).unsqueeze(-1)
             elif si > 0:
                 _position_ids = get_position_ids(
-                    B, self.patch_nums[1:], x.device, si=si - 1, m_maskgit=m_maskgit
+                    v.shape[0], self.patch_nums[1:], v.device, si=si - 1, m_maskgit=m_maskgit
                 )
                 # largest position_id
                 position_ids = _position_ids + context_position_ids[:, -1].unsqueeze(
                     -1
                 ).unsqueeze(-1)
-        # [B, context, 2]
-        # if self.context_token > 0 and si <= 0:
-        #     context_position_ids = get_position_ids_1d(B, self.context_token, x.device)
+        if self.context_token == 0:
+            # position_ids exist for c2i
+            # or t2i when stage id != 0
+            # or t2i training phase (stage id = -1)
+            cos, sin = self.rotary_emb(v, position_ids)
+        elif self.context_token > 0:
+            if si == -1:
+                # training, all tokens
+                cos, sin = self.rotary_emb(v, position_ids)
+                cos_c, sin_c = self.context_rotary_emb(v, context_position_ids)
+                cos, sin = torch.cat([cos_c, cos], 1), torch.cat([sin_c, sin], 1)
+            elif si == 0:
+                # inference step 1, only context tokens
+                cos_c, sin_c = self.context_rotary_emb(v, context_position_ids)
+                cos, sin = cos_c, sin_c
+            else:
+                # si > 0, no need to add rotary emb for context
+                # inference step > 1, only new tokens
+                cos, sin = self.rotary_emb(v, position_ids)
+        else:
+            print("Context token cannot be negative", self.context_token)
+            raise NotImplementedError
+        return cos, sin
 
+    def forward(
+        self,
+        x,
+        attn_bias,
+        si=-1,
+        context_position_ids=None,
+        context_mask=None,
+        m_maskgit=None,
+        scale_tables=None,
+    ):
+        B, L, C = x.shape
         qkv = F.linear(
             input=x,
             weight=self.qkv_proj.weight,
@@ -1060,31 +1129,20 @@ class LlamaAttention(nn.Module):
             q = F.normalize(q, dim=-1).mul(scale_mul)
             k = F.normalize(k, dim=-1)
 
-        ################## Use naive rotary embedding ##################
-        # apply position embedding to visual tokens
-        if self.context_token == 0:
-            # position_ids exist for c2i
-            # or t2i when stage id != 0
-            # or t2i training phase (stage id = -1)
-            cos, sin = self.rotary_emb(v, position_ids)
-        elif self.context_token > 0:
-            if si == -1:
-                # training, all tokens
-                cos, sin = self.rotary_emb(v, position_ids)
-                cos_c, sin_c = self.context_rotary_emb(v, context_position_ids)
-                cos, sin = torch.cat([cos_c, cos], 1), torch.cat([sin_c, sin], 1)
-            elif si == 0:
-                # inference step 1, only context tokens
-                cos_c, sin_c = self.context_rotary_emb(v, context_position_ids)
-                cos, sin = cos_c, sin_c
-            else:
-                # si > 0, no need to add rotary emb for context
-                # inference step > 1, only new tokens
-                cos, sin = self.rotary_emb(v, position_ids)
+        if scale_tables is None:
+            cos, sin = self.rotary_tables(v, si, context_position_ids, m_maskgit)
         else:
-            print("Context token cannot be negative", self.context_token)
-            raise NotImplementedError
-        q, k = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=dim_unsqueeze)
+            # Each transformer scale owns this dictionary for one pass through its blocks.
+            key = (v.device, v.dtype)
+            if key not in scale_tables:
+                scale_tables[key] = self.rotary_tables(v, si, context_position_ids, m_maskgit)
+            cos, sin = scale_tables[key]
+        if (self.use_fused_rope and not self.attn_l2_norm and dim_unsqueeze == 1
+                and qkv.device.type == "mps" and qkv.dtype == torch.float16
+                and self.head_dim == 64 and torch.is_inference_mode_enabled()):
+            q, k = apply_packed_rotary(qkv, cos, sin)
+        else:
+            q, k = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=dim_unsqueeze)
         ################## Use naive rotary embedding ##################
 
         ################## Use optimized rotary embedding ##################
@@ -1306,6 +1364,7 @@ class AdaLNSelfAttn(nn.Module):
         context_position_ids=None,
         context_mask=None,
         m_maskgit=None,
+        scale_tables=None,
     ):  # C: embed_dim, D: cond_dim
         # We achieve multi-token conditioning through LLM attention mask.
         if not self.disable_aln:
@@ -1326,6 +1385,7 @@ class AdaLNSelfAttn(nn.Module):
                     context_mask=context_mask,
                     si=si,
                     m_maskgit=m_maskgit,
+                    **({"scale_tables": scale_tables} if scale_tables is not None else {}),
                 ).mul_(gamma1)
             )
             if self.use_cross_attn:
@@ -1346,6 +1406,7 @@ class AdaLNSelfAttn(nn.Module):
                         context_mask=context_mask,
                         si=si,
                         m_maskgit=m_maskgit,
+                        **({"scale_tables": scale_tables} if scale_tables is not None else {}),
                     )
                 )
                 if self.use_cross_attn:
@@ -1370,6 +1431,7 @@ class AdaLNSelfAttn(nn.Module):
                         context_mask=context_mask,
                         si=si,
                         m_maskgit=m_maskgit,
+                        **({"scale_tables": scale_tables} if scale_tables is not None else {}),
                     ).mul_(gamma1)
                 )
                 if self.use_cross_attn:

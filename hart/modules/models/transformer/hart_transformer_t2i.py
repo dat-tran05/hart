@@ -373,6 +373,7 @@ class HARTForT2I(PreTrainedModel):
                 sos.expand(2 * B, self.first_l, -1) + lvl_pos[:, : self.first_l]
             )
 
+        reuse_tables = getattr(self, "reuse_rotary_tables", False)
         cur_L = 0
         f_hat = sos.new_zeros(B, self.Cvae, self.patch_nums[-1], self.patch_nums[-1])
 
@@ -389,6 +390,7 @@ class HARTForT2I(PreTrainedModel):
             cond_BD_or_gss = self.shared_ada_lin(cond_BD)
             x = next_token_map
             with stage_timer(f"transformer/{pn}"):
+                scale_tables = {} if reuse_tables else None
                 for b in self.blocks:
                     # Haotian: si used for position embed
                     x = b(
@@ -398,6 +400,7 @@ class HARTForT2I(PreTrainedModel):
                         si=si,
                         context_position_ids=context_position_ids,
                         context_mask=context_mask,
+                        scale_tables=scale_tables,
                     )
             logits_BlV = self.get_logits(x, cond_BD)
             if si == self.num_stages_minus_1:
@@ -451,6 +454,7 @@ class HARTForT2I(PreTrainedModel):
         indices = list(range(num_iter))
         # generate latents with maskgit
         for step in indices:
+            release_layer_cache = getattr(self, "release_final_kv", False) and step == num_iter - 1
             # mask_ratio = 1 - (step + 1) / num_iter
             mask_ratio = np.cos(math.pi / 2.0 * (step + 1) / num_iter)
             mask_len = torch.tensor([int(np.floor(self.last_level_pns * mask_ratio))], device=label_B.device)
@@ -470,6 +474,7 @@ class HARTForT2I(PreTrainedModel):
             cur_mask = cur_mask.nonzero(as_tuple=True)
             x = next_token_map[cur_mask].reshape(2 * B, -1, self.C)
             with stage_timer(f"transformer/{self.patch_nums[-1]}"):
+                scale_tables = {} if reuse_tables else None
                 for b in self.blocks:
                     # Haotian: si used for position embed
                     # note: m_maskgit makes sure that PEs are correct.
@@ -481,7 +486,10 @@ class HARTForT2I(PreTrainedModel):
                         m_maskgit=cur_mask,
                         context_position_ids=context_position_ids,
                         context_mask=context_mask,
+                        scale_tables=scale_tables,
                     )
+                    if release_layer_cache:
+                        b.attn.kv_caching(False)
             logits_BlV = self.get_logits(x, cond_BD)
             last_layer_cond = x
             t = cfg * ratio

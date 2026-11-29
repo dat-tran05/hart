@@ -29,13 +29,40 @@ def load_models(args):
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
+    fuse_rope = args.experiment in ("fused-rope", "fused-rope-silu", "reuse-rope", "reuse-rope-silu")
+    fuse_silu = args.experiment in ("fused-silu", "fused-rope-silu", "reuse-rope-silu")
+    reuse_tables = args.experiment in ("reuse-rope", "reuse-rope-silu")
+    if (fuse_rope or fuse_silu or getattr(args, "fused_rmsnorm", False)) and dtype != torch.float16:
+        raise ValueError(f"The {args.experiment} Metal experiment requires --precision float16")
+
     model, text_model, text_tokenizer = load_evaluation_models(
         args.model_path, args.text_model_path, device, dtype, args.use_ema
     )
 
     model.vae_quant_proxy[0].use_device_resize = args.experiment in ("resize", "both")
+    if reuse_tables:
+        # Each block must use the same text and image frequencies and grid geometry.
+        first = model.blocks[0].attn
+        for block in model.blocks[1:]:
+            attn = block.attn
+            if (attn.patch_nums != first.patch_nums or attn.context_token != first.context_token
+                    or not torch.equal(first.rotary_emb.inv_freq, attn.rotary_emb.inv_freq)
+                    or not torch.equal(first.context_rotary_emb.inv_freq, attn.context_rotary_emb.inv_freq)):
+                raise ValueError("Shared rotary tables require matching frequencies and grids across blocks")
+    model.reuse_rotary_tables = reuse_tables
+    model.release_final_kv = getattr(args, "release_final_kv", False)
     for block in model.blocks:
+        if getattr(args, "fused_rmsnorm", False):
+            if not hasattr(block.ln_wo_grad, "use_fused_mps_tail"):
+                raise ValueError("--fused-rmsnorm requires HART blocks with RMS normalization")
+            block.ln_wo_grad.use_fused_mps_tail = True
         block.attn.use_static_cache = args.experiment in ("cache", "both")
+        if fuse_rope:
+            if block.attn.attn_l2_norm or block.attn.head_dim != 64:
+                raise ValueError("fused-rope requires 64-wide heads with Q/K normalization disabled")
+            block.attn.use_fused_rope = True
+        if fuse_silu:
+            block.ffn.use_fused_silu_mul = True
 
     return model, text_tokenizer, text_model
 
@@ -89,8 +116,10 @@ def add_model_arguments(parser):
     parser.add_argument("--use_ema", action="store_true")
     parser.add_argument("--max_token_length", type=int, default=300)
     parser.add_argument("--cfg", type=float, default=4.5)
+    parser.add_argument("--fused-rmsnorm", action="store_true", help="Fuse the FP16 Metal RMSNorm output operations in transformer blocks")
+    parser.add_argument("--release-final-kv", action="store_true", help="Release each layer's attention cache after its last use to reduce peak memory")
     parser.add_argument("--more_smooth", action="store_true")
-    parser.add_argument("--experiment", choices=("baseline", "resize", "cache", "both"), default="baseline")
+    parser.add_argument("--experiment", choices=("baseline", "resize", "cache", "both", "fused-silu", "fused-rope", "fused-rope-silu", "reuse-rope", "reuse-rope-silu"), default="baseline")
 
 
 if __name__ == "__main__":
