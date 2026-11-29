@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import hashlib
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -54,8 +55,9 @@ def is_oom(error: BaseException) -> bool:
     return "out of memory" in text or "not enough memory" in text
 
 
-def prompts_for_batch(records: list[dict[str, Any]], batch_size: int) -> list[str]:
-    return [records[index % len(records)]["prompt"] for index in range(batch_size)]
+def records_for_batch(records: list[dict[str, Any]], batch_size: int, schedule: str, iteration: int) -> list[dict[str, Any]]:
+    offset = 0 if schedule == "fixed" else (iteration * batch_size) % len(records)
+    return [records[(offset + index) % len(records)] for index in range(batch_size)]
 
 
 def worker(args: argparse.Namespace) -> int:
@@ -63,7 +65,6 @@ def worker(args: argparse.Namespace) -> int:
     device = resolve_device("mps")
     dtype = torch.float16 if args.precision == "float16" else torch.float32
     records = read_jsonl(Path(args.prompts))
-    prompts = prompts_for_batch(records, args.batch_size)
     set_profile_enabled(True)
     result: dict[str, Any] = {
         "configuration": {
@@ -76,6 +77,8 @@ def worker(args: argparse.Namespace) -> int:
             "cfg": args.cfg,
             "max_token_length": args.max_token_length,
             "prompts": str(args.prompts),
+            "prompt_schedule": args.prompt_schedule,
+            "batch_seed_policy": "first_manifest_record",
         },
         "status": "success",
         "trials": [],
@@ -86,16 +89,20 @@ def worker(args: argparse.Namespace) -> int:
             args.model_path, args.text_model_path, device, dtype, args.use_ema
         )
         result["memory_after_load"] = mps_memory()
-        for _ in range(args.warmup):
+        for warmup_index in range(args.warmup):
             reset_profile_events()
+            prompt_records = records_for_batch(records, args.batch_size, args.prompt_schedule, warmup_index)
+            generation_seed = int(prompt_records[0].get("seed", args.seed))
             generate(
-                model, text_model, tokenizer, prompts, args.seed, device, dtype,
+                model, text_model, tokenizer, [record["prompt"] for record in prompt_records], generation_seed, device, dtype,
                 args.max_token_length, args.cfg, False,
             )
         for trial in range(args.trials):
             reset_profile_events()
+            prompt_records = records_for_batch(records, args.batch_size, args.prompt_schedule, trial)
+            generation_seed = int(prompt_records[0].get("seed", args.seed))
             _, timings = generate(
-                model, text_model, tokenizer, prompts, args.seed, device, dtype,
+                model, text_model, tokenizer, [record["prompt"] for record in prompt_records], generation_seed, device, dtype,
                 args.max_token_length, args.cfg, False,
             )
             events = profile_events()
@@ -105,6 +112,10 @@ def worker(args: argparse.Namespace) -> int:
                 "fallback_events": events,
                 "fallback_seconds": sum(event["seconds"] for event in events),
                 "mps_memory": mps_memory(),
+                "prompt_ids": [str(record["id"]) for record in prompt_records],
+                "prompt_categories": [str(record.get("category", "")) for record in prompt_records],
+                "prompt_seeds": [int(record.get("seed", args.seed)) for record in prompt_records],
+                "generation_seed": generation_seed,
             })
     except RuntimeError as error:
         result["status"] = "oom" if is_oom(error) else "error"
@@ -126,6 +137,7 @@ def configuration_args(args: argparse.Namespace, precision: str, use_ema: bool, 
         "--warmup", str(args.warmup), "--trials", str(args.trials),
         "--seed", str(args.seed), "--cfg", str(args.cfg),
         "--max-token-length", str(args.max_token_length),
+        "--prompt-schedule", args.prompt_schedule,
         "--use-ema" if use_ema else "--no-use-ema",
     ]
 
@@ -191,6 +203,10 @@ def parent(args: argparse.Namespace) -> int:
                 "fallback_count": len(trial["fallback_events"]),
                 "current_allocated_bytes": memory.get("current_allocated_bytes", ""),
                 "driver_allocated_bytes": memory.get("driver_allocated_bytes", ""),
+                "prompt_ids": json.dumps(trial["prompt_ids"]),
+                "prompt_categories": json.dumps(trial["prompt_categories"]),
+                "prompt_seeds": json.dumps(trial["prompt_seeds"]),
+                "generation_seed": trial["generation_seed"],
             })
             for event_index, event in enumerate(trial["fallback_events"]):
                 fallback_rows.append({**base, "trial": trial["trial"], "event_index": event_index, **event})
@@ -224,6 +240,8 @@ def parent(args: argparse.Namespace) -> int:
         "text_encoding_seconds", "generation_seconds", "end_to_end_seconds",
         "throughput_images_per_second", "fallback_seconds", "fallback_count",
         "current_allocated_bytes", "driver_allocated_bytes",
+        "prompt_ids", "prompt_categories",
+        "prompt_seeds", "generation_seed",
     ])
     write_csv(output_dir / "fallback_events.csv", fallback_rows, [
         "precision", "use_ema", "batch_size", "status", "trial", "event_index",
@@ -244,6 +262,9 @@ def parent(args: argparse.Namespace) -> int:
             "cfg": args.cfg, "max_token_length": args.max_token_length,
             "model_path": args.model_path, "text_model_path": args.text_model_path,
             "prompts": str(args.prompts),
+            "prompt_schedule": args.prompt_schedule,
+            "batch_seed_policy": "first_manifest_record",
+            "prompts_sha256": hashlib.sha256(args.prompts.read_bytes()).hexdigest(),
         },
         "torch_version": torch.__version__,
         "device": "mps",
@@ -260,6 +281,7 @@ def main() -> int:
     parser.add_argument("--text-model-path", required=True)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prompts", type=Path, default=Path("evaluation/prompts/smoke.jsonl"))
+    parser.add_argument("--prompt-schedule", choices=("fixed", "cycle"), default="fixed", help="fixed reuses the first batch; cycle rotates through the manifest per trial")
     parser.add_argument("--precisions", default="float16", help="Comma-separated: float16,float32")
     parser.add_argument("--ema-modes", default="no-ema,ema", help="Comma-separated: no-ema,ema")
     parser.add_argument("--batch-sizes", default="1,2,4,8")

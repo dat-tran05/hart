@@ -116,3 +116,83 @@ python3 -m evaluation.profile_mps_matrix \
 Use `summary.csv` for latency, throughput, memory, and fallback-share graphs;
 use `trials.csv` for error bars; and use `fallback_events.csv` for the
 per-resolution fallback-breakdown graph.
+
+## MJHQ prompts in the performance profiler
+
+The profiler needs prompts, not MJHQ reference JPEGs. The manifest builder can
+download the official metadata itself and create a deterministic,
+category-balanced JSONL manifest. Every row contains the MJHQ ID, category,
+prompt, and a stable per-image seed.
+
+```bash
+python3 -m evaluation.mjhq_subset \
+  --download-dir /shared/MJHQ-30K \
+  --per-category 10 --seed 1 \
+  --output evaluation/prompts/mjhq-per-category-10.jsonl
+```
+
+This downloads only `meta_data.json`, which is all performance profiling needs.
+For the later full FID evaluation, explicitly opt in to the large reference
+archive:
+
+```bash
+python3 -m evaluation.mjhq_subset \
+  --download-dir /shared/MJHQ-30K \
+  --download-reference-images \
+  --per-category 3000 --seed 1 \
+  --output /shared/MJHQ-30K/full30k.jsonl
+```
+
+Pin `--dataset-revision` to a Hugging Face commit before a final reported run;
+the default `main` is convenient for setup but can change over time.
+
+Use this small 100-prompt manifest for performance profiling. `cycle` rotates
+through its records across trials and writes the exact prompt IDs/categories to
+`trials.csv`, making every latency point auditable. HART accepts one generation
+seed per batch, so the profiler uses the first manifest record's seed for the
+entire batch and records both that seed and all selected manifest seeds. This is
+appropriate for performance work; the later one-image-per-prompt quality runner
+will use every record's own seed.
+
+The manifest builder interleaves categories, so the first ten batch-one trials
+cover all ten MJHQ categories once rather than repeatedly measuring one category.
+
+```bash
+python3 -m evaluation.profile_mps_matrix \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --prompts evaluation/prompts/mjhq-per-category-10.jsonl \
+  --prompt-schedule cycle \
+  --precisions float16 --ema-modes no-ema,ema --batch-sizes 1,2,4,8 \
+  --warmup 2 --trials 10 \
+  --output-dir evaluation-results/mjhq-performance-matrix
+```
+
+Do not use the 30,000-prompt manifest for this latency matrix: only a limited,
+fixed sample is needed for stable performance measurements. The full manifest
+and reference JPEGs are for the later resumable generation, CLIP, and Clean-FID
+quality evaluation.
+
+### One-command Bash runner
+
+The following command downloads **only** MJHQ `meta_data.json`, creates an
+interleaved category-balanced manifest, and runs the complete FP16 EMA/no-EMA
+performance matrix. No MJHQ reference-image archive is involved.
+
+```bash
+bash evaluation/run_mjhq_performance_evaluation.sh \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --dataset-dir /shared/MJHQ-30K-metadata \
+  --output-dir evaluation-results/mjhq-performance \
+  --per-category 10 --batch-sizes 1,2,4,8 --warmup 2 --trials 10
+```
+
+Results are written under the supplied output directory:
+
+```text
+mjhq-performance-prompts.jsonl  # MJHQ IDs/categories/prompts/seeds used
+matrix/summary.csv              # graph-ready aggregate metrics
+matrix/trials.csv               # raw trials and prompt IDs/categories
+matrix/fallback_events.csv      # detailed MPS fallback timing
+```
