@@ -165,7 +165,9 @@ cython_debug/
 ckpts/
 checkpoints/
 samples/
+evaluation-results/
 wandb/
 wandb/*
 
 __pycache__/
+old-results/
