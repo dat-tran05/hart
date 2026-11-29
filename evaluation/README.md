@@ -131,20 +131,20 @@ images and report the sample count alongside the score.
 `profile_mps_matrix.py` runs each precision/EMA/batch-size cell in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
-- `trials.csv`: one row per timed generation;
+- `trials.csv`: one row per matched untraced/traced trial;
 - `summary.csv`: median/p95 latency, throughput, memory, and fallback share;
 - `fallback_events.csv`: one row per MPS-to-CPU interpolation fallback;
 - `metadata.json`: the complete raw results and matrix configuration.
 
-Run the main FP16 laptop matrix:
+Compare the baseline and finalist at FP16 on this Mac:
 
 ```bash
 python3 -m evaluation.profile_mps_matrix \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float16 \
-  --ema-modes no-ema,ema \
-  --batch-sizes 1,2,4,8 \
+  --ema-modes no-ema \
+  --model-modes baseline,finalist --batch-sizes 1,2 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp16-matrix
 ```
@@ -156,7 +156,7 @@ python3 -m evaluation.profile_mps_matrix \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float32 \
-  --ema-modes no-ema,ema \
+  --ema-modes no-ema \
   --batch-sizes 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp32-batch1
@@ -212,7 +212,7 @@ python3 -m evaluation.profile_mps_matrix \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-per-category-10.jsonl \
   --prompt-schedule cycle \
-  --precisions float16 --ema-modes no-ema,ema --batch-sizes 1,2,4,8 \
+  --precisions float16 --ema-modes no-ema --batch-sizes 1,2 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mjhq-performance-matrix
 ```
@@ -224,18 +224,20 @@ quality evaluation.
 
 ### One-command Bash runner
 
-The following command downloads **only** MJHQ `meta_data.json`, creates an
-interleaved category-balanced manifest, and runs the complete FP16 EMA/no-EMA
-performance matrix. No MJHQ reference-image archive is involved.
+The wrapper defaults to FP16, the stored checkpoint weights, baseline and finalist, and batch sizes 1 and 2. It downloads the MJHQ metadata and builds a 100-prompt manifest. The finalist enables fused rotary and the fused RMSNorm tail. Both modes use the original CPU resize and decoder. From the checkout on this Mac:
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \
-  --model-path /path/to/hart-0.7b-1024px/llm \
-  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
-  --dataset-dir /shared/MJHQ-30K-metadata \
+  --model-path checkpoints/hart-0.7b-1024px/llm \
+  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
+  --dataset-dir samples/mjhq-metadata \
   --output-dir evaluation-results/mjhq-performance \
-  --per-category 10 --batch-sizes 1,2,4,8 --warmup 2 --trials 10
+  --per-category 10 --batch-sizes 1,2 --trials 10
 ```
+
+Select `--model-modes baseline` for a baseline-only run. Use `--ema-modes no-ema,ema` only with an `ema_model.bin` in the HART model directory. Larger batches are opt-in. With ten trials, batch 1 times ten distinct prompts and batch 2 times twenty. Each mode uses the same IDs and generation seeds at a given batch size.
+
+Each configuration starts in a fresh process. After warmup, one extra untraced generation samples Metal driver memory every 10 ms and at the decoder boundary. Use `sampled_peak_driver_bytes` for peak-memory comparisons. The other allocation columns are post-generation snapshots. Each trial runs its batch twice at the same seed, alternating order. The untraced pass supplies latency and throughput. The traced pass drains earlier GPU work before timing each CPU resize and reports the fallback share of traced generation time. Historical fallback intervals collected before this change can include queued GPU work. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
 
 Results are written under the supplied output directory:
 

@@ -29,17 +29,24 @@ def load_models(args):
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
 
-    fuse_rope = args.experiment in ("fused-rope", "fused-rope-silu", "reuse-rope", "reuse-rope-silu")
-    fuse_silu = args.experiment in ("fused-silu", "fused-rope-silu", "reuse-rope-silu")
-    reuse_tables = args.experiment in ("reuse-rope", "reuse-rope-silu")
-    if (fuse_rope or fuse_silu or getattr(args, "fused_rmsnorm", False)) and dtype != torch.float16:
-        raise ValueError(f"The {args.experiment} Metal experiment requires --precision float16")
-
     model, text_model, text_tokenizer = load_evaluation_models(
         args.model_path, args.text_model_path, device, dtype, args.use_ema
     )
 
-    model.vae_quant_proxy[0].use_device_resize = args.experiment in ("resize", "both")
+    configure_mps_model(model, dtype, args.experiment,
+                        fused_rmsnorm=getattr(args, "fused_rmsnorm", False),
+                        release_final_kv=getattr(args, "release_final_kv", False))
+    return model, text_tokenizer, text_model
+
+
+def configure_mps_model(model, dtype, experiment, *, fused_rmsnorm=False, release_final_kv=False):
+    fuse_rope = experiment in ("fused-rope", "fused-rope-silu", "reuse-rope", "reuse-rope-silu")
+    fuse_silu = experiment in ("fused-silu", "fused-rope-silu", "reuse-rope-silu")
+    reuse_tables = experiment in ("reuse-rope", "reuse-rope-silu")
+    if (fuse_rope or fuse_silu or fused_rmsnorm) and dtype != torch.float16:
+        raise ValueError(f"The {experiment} Metal experiment requires --precision float16")
+
+    model.vae_quant_proxy[0].use_device_resize = experiment in ("resize", "both")
     if reuse_tables:
         # Each block must use the same text and image frequencies and grid geometry.
         first = model.blocks[0].attn
@@ -50,21 +57,18 @@ def load_models(args):
                     or not torch.equal(first.context_rotary_emb.inv_freq, attn.context_rotary_emb.inv_freq)):
                 raise ValueError("Shared rotary tables require matching frequencies and grids across blocks")
     model.reuse_rotary_tables = reuse_tables
-    model.release_final_kv = getattr(args, "release_final_kv", False)
+    model.release_final_kv = release_final_kv
     for block in model.blocks:
-        if getattr(args, "fused_rmsnorm", False):
-            if not hasattr(block.ln_wo_grad, "use_fused_mps_tail"):
-                raise ValueError("--fused-rmsnorm requires HART blocks with RMS normalization")
-            block.ln_wo_grad.use_fused_mps_tail = True
-        block.attn.use_static_cache = args.experiment in ("cache", "both")
-        if fuse_rope:
-            if block.attn.attn_l2_norm or block.attn.head_dim != 64:
-                raise ValueError("fused-rope requires 64-wide heads with Q/K normalization disabled")
-            block.attn.use_fused_rope = True
-        if fuse_silu:
-            block.ffn.use_fused_silu_mul = True
+        if hasattr(block.ln_wo_grad, "use_fused_mps_tail"):
+            block.ln_wo_grad.use_fused_mps_tail = fused_rmsnorm
+        elif fused_rmsnorm:
+            raise ValueError("--fused-rmsnorm requires HART blocks with RMS normalization")
 
-    return model, text_tokenizer, text_model
+        block.attn.use_static_cache = experiment in ("cache", "both")
+        if fuse_rope and (block.attn.attn_l2_norm or block.attn.head_dim != 64):
+            raise ValueError("fused-rope requires 64-wide heads with Q/K normalization disabled")
+        block.attn.use_fused_rope = fuse_rope
+        block.ffn.use_fused_silu_mul = fuse_silu
 
 
 @torch.inference_mode()

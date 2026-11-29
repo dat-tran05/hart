@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import os
 import random
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
+from threading import Event, Lock
 from time import perf_counter
 from typing import Any
 
@@ -103,3 +105,41 @@ def mps_memory() -> dict[str, int] | None:
     if not torch.backends.mps.is_available():
         return None
     return {"current_allocated_bytes": int(torch.mps.current_allocated_memory()), "driver_allocated_bytes": int(torch.mps.driver_allocated_memory())}
+
+
+def sample_generation_peak(model, generate_images):
+    """Sample Metal driver allocation in bytes during a separate generation."""
+    # Sample during a separate warm-up batch so polling cannot affect timed trials.
+    peaks = {"before_decoder": 0, "decoder": 0}
+    phase = "before_decoder"
+    stop = Event()
+    peak_lock = Lock()
+
+    def sample():
+        with peak_lock:
+            stage = phase
+            peaks[stage] = max(peaks[stage], torch.mps.driver_allocated_memory())
+
+    def poll():
+        while not stop.wait(0.01):
+            sample()
+
+    def enter_decoder(module, inputs):
+        nonlocal phase
+        if phase != "decoder":
+            torch.mps.synchronize()
+            sample()
+            phase = "decoder"
+
+    with model.vae_proxy[0].decoder.register_forward_pre_hook(enter_decoder), ThreadPoolExecutor(max_workers=1) as pool:
+        sample()
+        monitor = pool.submit(poll)
+        try:
+            images = generate_images()
+            torch.mps.synchronize()
+            sample()
+            del images
+        finally:
+            stop.set()
+            monitor.result()
+    return peaks

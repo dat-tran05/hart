@@ -6,10 +6,10 @@ import statistics
 import tempfile
 import time
 from pathlib import Path
-from threading import Event, Thread
 
 import torch
 
+from evaluation.runner import sample_generation_peak
 from evaluation.run_smoke import read_jsonl
 from hart.modules.networks.basic_hart import get_position_ids
 from sample_mps import add_model_arguments, generate_batch, load_models, save_images
@@ -27,39 +27,7 @@ PROMPTS = (
 
 
 def measure_memory(models, prompts, args, chunk, seed):
-    # Sample during a separate warm-up batch so polling cannot affect timed trials.
-    peaks = {"before_decoder": 0, "decoder": 0}
-    phase = "before_decoder"
-    stop = Event()
-
-    def sample():
-        stage = phase
-        peaks[stage] = max(peaks[stage], torch.mps.driver_allocated_memory())
-
-    def poll():
-        while not stop.wait(0.01):
-            sample()
-
-    def enter_decoder(module, inputs):
-        nonlocal phase
-        if phase != "decoder":
-            torch.mps.synchronize()
-            sample()
-            phase = "decoder"
-
-    handle = models[0].vae_proxy[0].decoder.register_forward_pre_hook(enter_decoder)
-    worker = Thread(target=poll)
-    sample()
-    worker.start()
-    try:
-        images = generate_batch(models, prompts, args, seed, chunk)
-        torch.mps.synchronize()
-        sample()
-        del images
-    finally:
-        stop.set()
-        worker.join()
-        handle.remove()
+    peaks = sample_generation_peak(models[0], lambda: generate_batch(models, prompts, args, seed, chunk))
     return {stage: round(size / 2**30, 3) for stage, size in peaks.items()}
 
 

@@ -225,6 +225,9 @@ class HARTHybridQuantizer(VARQuantizer):
                 if self.use_device_resize:
                     resized = area_resize_on_device(f_hat, next_size)
                 else:
+                    if profiling_enabled():
+                        # Exclude kernels queued before the transfer to CPU.
+                        torch.mps.synchronize()
                     with profile_event(
                         "mps_cpu_area_interpolate",
                         source_height=f_hat.shape[-2],
