@@ -76,3 +76,43 @@ The primary deployment number is end-to-end time including fallback. The fallbac
 ## Scope
 
 These are development gates, not paper-comparable FID measurements. PNG files are not written inside the timed inference interval. For a later quality benchmark, reuse the manifest schema and lock the checkpoint, EMA choice, precision, CFG, token length, resolution, seeds, and prompt file.
+
+## Graph-ready performance matrix
+
+`profile_mps_matrix.py` runs each precision/EMA/batch-size cell in a fresh Python
+process, records out-of-memory cells without stopping the matrix, and writes:
+
+- `trials.csv`: one row per timed generation;
+- `summary.csv`: median/p95 latency, throughput, memory, and fallback share;
+- `fallback_events.csv`: one row per MPS-to-CPU interpolation fallback;
+- `metadata.json`: the complete raw results and matrix configuration.
+
+Run the main FP16 laptop matrix:
+
+```bash
+python3 -m evaluation.profile_mps_matrix \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --precisions float16 \
+  --ema-modes no-ema,ema \
+  --batch-sizes 1,2,4,8 \
+  --warmup 2 --trials 10 \
+  --output-dir evaluation-results/mps-fp16-matrix
+```
+
+For a batch-one FP32 comparison, run a separate smaller matrix:
+
+```bash
+python3 -m evaluation.profile_mps_matrix \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --precisions float32 \
+  --ema-modes no-ema,ema \
+  --batch-sizes 1 \
+  --warmup 2 --trials 10 \
+  --output-dir evaluation-results/mps-fp32-batch1
+```
+
+Use `summary.csv` for latency, throughput, memory, and fallback-share graphs;
+use `trials.csv` for error bars; and use `fallback_events.csv` for the
+per-resolution fallback-breakdown graph.
