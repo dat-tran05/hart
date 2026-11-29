@@ -4,6 +4,24 @@ These tools implement the first three deployment-evaluation gates: smoke correct
 
 Run these commands from the repository root on an Apple Silicon Mac.
 
+## One-command pre-optimization suite
+
+To collect the complete pre-optimization MPS baseline, use the Bash runner. It
+records hardware/software metadata and Git state, runs FP16/no-EMA, FP16/EMA,
+and FP32/EMA smoke/profile configurations, validates each smoke manifest, and
+creates a concise `summary.md`.
+
+```bash
+bash evaluation/run_mps_evaluation_suite.sh \
+  --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct
+```
+
+It creates a timestamped directory under `evaluation-results/`, which is ignored
+by Git. It deliberately unsets `PYTORCH_ENABLE_MPS_FALLBACK` so unsupported
+operations are not silently evaluated on CPU. Use `--help` to adjust warm-up,
+trial count, output location, or Python executable.
+
 ## 1. Smoke correctness
 
 Run every prompt twice. `manifest.json` records dimensions, finite/range checks, image hashes, synchronized text/generation timings, fallback events, and MPS memory. A `false` `deterministic_within_backend` result is a regression to investigate.
