@@ -5,15 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from statistics import median
-from time import perf_counter
 
 import torch
 
 from evaluation.run_smoke import read_jsonl
-from evaluation.runner import generate, load_models, mps_memory, resolve_device
+from evaluation.runner import generate, load_models, mps_stage_timer, mps_memory, resolve_device
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 
 
@@ -65,19 +64,11 @@ def main() -> None:
             for i, prompt in enumerate(prompts):
                 stage_times = defaultdict(float)
 
-                @contextmanager
-                def measure(name):
-                    torch.mps.synchronize()
-                    start = perf_counter()
-                    yield
-                    torch.mps.synchronize()
-                    stage_times[name] += perf_counter() - start
-
                 for tracing in ((False, True) if (trial + i) % 2 == 0 else (True, False)):
                     set_profile_enabled(tracing)
                     reset_profile_events()
                     if tracing:
-                        timings = run(prompt, measure)
+                        timings = run(prompt, mps_stage_timer(stage_times))
                         fallbacks = profile_events()
                         memory = mps_memory()
                     else:

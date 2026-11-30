@@ -1,0 +1,42 @@
+{
+  "modes": {
+    "baseline": {
+      "median_s": 8.841485813056352,
+      "p95_s": 10.021879167004954,
+      "aggregate_images_s": 0.11139181021089396,
+      "peak_metal_gib": 12.482559204101562,
+      "clip": 0.3255339968204498,
+      "fid100": 178.05665026011565
+    },
+    "finalist": {
+      "median_s": 8.20224214551854,
+      "p95_s": 9.61878858297132,
+      "aggregate_images_s": 0.11973468593226888,
+      "peak_metal_gib": 12.483047485351562,
+      "clip": 0.3255339968204498,
+      "fid100": 178.05665026011565
+    }
+  },
+  "median_speedup": 1.0779352348049216,
+  "median_latency_reduction_percent": 7.230047992542521,
+  "paired_median_s": 0.5875196045963094,
+  "paired_bootstrap_ci95": [
+    0.458820646017557,
+    0.7170789374795277
+  ],
+  "finalist_wins": 87,
+  "mismatch_ids": [],
+  "pixel_exact": 100,
+  "prior_pngs_verified": 14,
+  "wall_minutes": 84.46813766956329,
+  "resource_pauses": 0,
+  "thermal_readings": {
+    "0": 820,
+    "1": 201
+  },
+  "memory_readings": {
+    "1": 966,
+    "2": 55
+  },
+  "ac_all": true
+}

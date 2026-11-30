@@ -131,7 +131,7 @@ images and report the sample count alongside the score.
 `profile_mps_matrix.py` runs each precision/EMA/batch-size cell in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
-- `trials.csv`: one row per matched untraced/traced trial;
+- `trials.csv`: one row per timed batch, with optional fallback diagnostics;
 - `summary.csv`: median/p95 latency, throughput, memory, and fallback share;
 - `fallback_events.csv`: one row per MPS-to-CPU interpolation fallback;
 - `metadata.json`: the complete raw results and matrix configuration.
@@ -162,7 +162,7 @@ python3 -m evaluation.profile_mps_matrix \
   --output-dir evaluation-results/mps-fp32-batch1
 ```
 
-Use `summary.csv` for latency, throughput, memory, and fallback-share graphs;
+Use `summary.csv` for latency, throughput, and memory graphs. Add `--profile` for stage timings and fallback-share graphs;
 use `trials.csv` for error bars; and use `fallback_events.csv` for the
 per-resolution fallback-breakdown graph.
 
@@ -200,8 +200,7 @@ through its records across trials and writes the exact prompt IDs/categories to
 `trials.csv`, making every latency point auditable. HART accepts one generation
 seed per batch, so the profiler uses the first manifest record's seed for the
 entire batch and records both that seed and all selected manifest seeds. This is
-appropriate for performance work; the later one-image-per-prompt quality runner
-will use every record's own seed.
+also the batching policy for quality scoring. At batch 1 every image uses its own manifest seed.
 
 The manifest builder interleaves categories, so the first ten batch-one trials
 cover all ten MJHQ categories once rather than repeatedly measuring one category.
@@ -219,8 +218,7 @@ python3 -m evaluation.profile_mps_matrix \
 
 Do not use the 30,000-prompt manifest for this latency matrix: only a limited,
 fixed sample is needed for stable performance measurements. The full manifest
-and reference JPEGs are for the later resumable generation, CLIP, and Clean-FID
-quality evaluation.
+and reference JPEGs are useful for a separate full-dataset evaluation.
 
 ### One-command Bash runner
 
@@ -237,7 +235,9 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
 
 Select `--model-modes baseline` for a baseline-only run. Use `--ema-modes no-ema,ema` only with an `ema_model.bin` in the HART model directory. Larger batches are opt-in. With ten trials, batch 1 times ten distinct prompts and batch 2 times twenty. Each mode uses the same IDs and generation seeds at a given batch size.
 
-Each configuration starts in a fresh process. After warmup, one extra untraced generation samples Metal driver memory every 10 ms and at the decoder boundary. Use `sampled_peak_driver_bytes` for peak-memory comparisons. The other allocation columns are post-generation snapshots. Each trial runs its batch twice at the same seed, alternating order. The untraced pass supplies latency and throughput. The traced pass drains earlier GPU work before timing each CPU resize and reports the fallback share of traced generation time. Historical fallback intervals collected before this change can include queued GPU work. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
+Each configuration starts in a fresh process. After warmup, each trial generates its batch once. The runner samples Metal driver allocation every 10 ms and at the decoder boundary during that generation. The summary's `sampled_peak_driver_bytes` is the largest sampled value across all timed trials. The other allocation columns are post-generation snapshots.
+
+Add `--profile` to the same command to time transformer grid scales, residual diffusion, decoding, and CPU resize fallback during the generation that produces the scored images. See `matrix/stage_timings.csv` for stage durations and `matrix/fallback_events.csv` for individual resize events. The `profile` column identifies instrumented runs. GPU synchronization at stage boundaries can affect latency and throughput, so use the same setting for both models in a comparison. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
 
 Results are written under the supplied output directory:
 
@@ -247,3 +247,28 @@ matrix/summary.csv              # graph-ready aggregate metrics
 matrix/trials.csv               # raw trials and prompt IDs/categories
 matrix/fallback_events.csv      # detailed MPS fallback timing
 ```
+
+### All five metrics on the same MJHQ prompts
+
+From the HART checkout, this command compares baseline and fused rotary + RMSNorm on the fixed 20 development prompts and uses the local matching reference JPEGs:
+
+```bash
+bash evaluation/run_mjhq_performance_evaluation.sh \
+  --model-path checkpoints/hart-0.7b-1024px/llm \
+  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
+  --prompts evaluation/prompts/mjhq-dev20.jsonl \
+  --reference-dir samples/mjhq-dev20-reference \
+  --output-dir evaluation-results/mjhq-dev20-all-metrics \
+  --model-modes baseline,finalist --batch-sizes 1 --trials 20 --clip --fid
+```
+
+Use a fresh output directory for each run. Read one row per configuration in `matrix/summary.csv`. The five columns are `median_end_to_end_seconds`, `median_throughput_images_per_second`, `sampled_peak_driver_bytes`, `mean_clip_cosine`, and `generation_fid`. With batch size 1, 20 prompts and two models, the run makes 40 measured generations. Default warmup adds two per model (44 total); `--warmup 0` gives exactly 40, including first-use costs. Report FID with `quality_sample_count` (here, **FID-20**). Small sets are useful for development; use more images for distribution-level quality claims.
+
+- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × smallest batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
+- **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Baseline and finalist use identical batch ordering and seeds at a given batch size. HART uses one seed per batch, so changing batch size can change the image for a given ID.
+- **CLIP only.** Use `--clip`. It needs no reference JPEGs and defaults to `checkpoints/clip-vit-base-patch32`. Use `--clip-model` to override the checkpoint. Per-image raw cosines are in `matrix/metadata.json`.
+- **FID only.** Use `--fid --reference-dir PATH`. The CPU scorer uses Clean-FID (tested with `clean-fid==0.1.35`) in clean mode with Inception v3. Install it in the evaluation environment if needed. The reference root may contain a larger extracted MJHQ collection, with category subdirectories. It must contain exactly one JPEG or PNG named for each selected MJHQ ID. Extra IDs are ignored. Missing or ambiguous matches and sets smaller than two are rejected before generation.
+
+Both flags together enable both scores. Omitting them keeps the performance-only workflow. Scoring runs on CPU after inference workers have exited. The wrapper does not download the reference-image archive.
+
+The [100-prompt M3 Max report](../docs/results/mjhq100/README.md) includes per-prompt measurements and quality scores. The [block-run instructions](experiments/mjhq100/README.md) reproduce that comparison with cooldowns and per-image checkpoints.

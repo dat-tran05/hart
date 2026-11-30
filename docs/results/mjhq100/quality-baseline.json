@@ -1,0 +1,507 @@
+{
+  "quality_sample_count": 100,
+  "clip_samples": [
+    {
+      "id": "afe58326bf18248f48468f556992e1727a28b58b",
+      "image": "00000.png",
+      "cosine": 0.4113185405731201
+    },
+    {
+      "id": "ac0e8069d35028ad45bc4d76bfe5faf5da9dff9e",
+      "image": "00001.png",
+      "cosine": 0.3682754635810852
+    },
+    {
+      "id": "81d1e10bf49dce6574ed07eb0e7977b9c547e1f6",
+      "image": "00002.png",
+      "cosine": 0.28517040610313416
+    },
+    {
+      "id": "171210e9ae4069db7da9d364816e2f6814392daf",
+      "image": "00003.png",
+      "cosine": 0.282711923122406
+    },
+    {
+      "id": "371d0b9e05e502292a7b9fd967a1c60d6c96f5b8",
+      "image": "00004.png",
+      "cosine": 0.3400062322616577
+    },
+    {
+      "id": "f924275659c0956f67ceb565a4f34d8b19bf708a",
+      "image": "00005.png",
+      "cosine": 0.3369070887565613
+    },
+    {
+      "id": "685b88063d70e0157be04dd6a5469c6908736b22",
+      "image": "00006.png",
+      "cosine": 0.3664197325706482
+    },
+    {
+      "id": "5913986e042fff1253c2457220a9da8999937a4b",
+      "image": "00007.png",
+      "cosine": 0.2850091755390167
+    },
+    {
+      "id": "a147e88359163205828b4475014c200ec3e6d47f",
+      "image": "00008.png",
+      "cosine": 0.29703474044799805
+    },
+    {
+      "id": "6af39345d7c2e65f887c66f10d25a3e07a626bf0",
+      "image": "00009.png",
+      "cosine": 0.30497705936431885
+    },
+    {
+      "id": "56e08277569e85f1f102ed661a9522ccd2908616",
+      "image": "00010.png",
+      "cosine": 0.3226413130760193
+    },
+    {
+      "id": "e42c469cdd80cb3c750c05327df276d3a721b4ae",
+      "image": "00011.png",
+      "cosine": 0.27163904905319214
+    },
+    {
+      "id": "59c7af714cf529cfc5aa35d06578a915a3c99afd",
+      "image": "00012.png",
+      "cosine": 0.40689560770988464
+    },
+    {
+      "id": "b61344ff8035e4f8e5e0ac7aada2f3756e8b4153",
+      "image": "00013.png",
+      "cosine": 0.2522524297237396
+    },
+    {
+      "id": "89113d1f449cf229c7d34ebb2efc69b5abb0a8c4",
+      "image": "00014.png",
+      "cosine": 0.33657029271125793
+    },
+    {
+      "id": "cb7f96081637d7f1533a3bd5c6dc7823b486996e",
+      "image": "00015.png",
+      "cosine": 0.3088006377220154
+    },
+    {
+      "id": "235eae72079aa7e6c6a2cdbb7bb380370d7348be",
+      "image": "00016.png",
+      "cosine": 0.31034907698631287
+    },
+    {
+      "id": "511945d9469bff2f5692cbbab68fd14f5a5f501c",
+      "image": "00017.png",
+      "cosine": 0.2773003876209259
+    },
+    {
+      "id": "359f60a02b4f3b7e8c0cc7ff2ddd06065f95b53f",
+      "image": "00018.png",
+      "cosine": 0.30487507581710815
+    },
+    {
+      "id": "cc556da4df1a35258dc0734c77c71a189201d746",
+      "image": "00019.png",
+      "cosine": 0.32388249039649963
+    },
+    {
+      "id": "d738cc1eb47a1c0401681a3d5ebbd95a991bd415",
+      "image": "00020.png",
+      "cosine": 0.33457809686660767
+    },
+    {
+      "id": "1635adda084ce39a3466530446b834eb998fef87",
+      "image": "00021.png",
+      "cosine": 0.36566609144210815
+    },
+    {
+      "id": "8bce0c4f6c7b0b5dd1443b2afd9d6cd78b288dd0",
+      "image": "00022.png",
+      "cosine": 0.33786681294441223
+    },
+    {
+      "id": "94d602b4354058f6ba2df755814f4374787f12b1",
+      "image": "00023.png",
+      "cosine": 0.36381232738494873
+    },
+    {
+      "id": "01d8648a15680a8acf8daba437f6b5934def65ec",
+      "image": "00024.png",
+      "cosine": 0.3053564131259918
+    },
+    {
+      "id": "85d1567c8bf2772a99100a0a46706a1169df6ae0",
+      "image": "00025.png",
+      "cosine": 0.33234208822250366
+    },
+    {
+      "id": "6d355a3f07d663ba51489854dc76ae6a1d5ac21d",
+      "image": "00026.png",
+      "cosine": 0.3659077286720276
+    },
+    {
+      "id": "6ea48c4c176518d06d7b0a3f24a50ca0cbaae8cb",
+      "image": "00027.png",
+      "cosine": 0.328392893075943
+    },
+    {
+      "id": "e30b0d2ebc0548c2c5972cd3cb833a1f8ce8fd3c",
+      "image": "00028.png",
+      "cosine": 0.28666552901268005
+    },
+    {
+      "id": "c02e225a252deb353194cc91bbf88b3018afd2e9",
+      "image": "00029.png",
+      "cosine": 0.29629477858543396
+    },
+    {
+      "id": "c4c8a4c72ce0e64666e3b7a4446dde1b9b5975d1",
+      "image": "00030.png",
+      "cosine": 0.3667927384376526
+    },
+    {
+      "id": "c1042ca36fd89a0905eb92d6b39375d268b48774",
+      "image": "00031.png",
+      "cosine": 0.2892339825630188
+    },
+    {
+      "id": "8cab488c44657bbbd1ae19ddc5d9cdfae02f4188",
+      "image": "00032.png",
+      "cosine": 0.3024328947067261
+    },
+    {
+      "id": "2ca085729534cd3cc778309600ade09164bc04ba",
+      "image": "00033.png",
+      "cosine": 0.3456856608390808
+    },
+    {
+      "id": "9e8752f0af16c9b10a86d4c72758a7b21e97e342",
+      "image": "00034.png",
+      "cosine": 0.3077728748321533
+    },
+    {
+      "id": "dd94f0c8f1ec8b47211e179781c85d2ad94981ec",
+      "image": "00035.png",
+      "cosine": 0.3461831212043762
+    },
+    {
+      "id": "22f1cd1df837abd37d4943ca849813131e441423",
+      "image": "00036.png",
+      "cosine": 0.3294985294342041
+    },
+    {
+      "id": "3eacb853abf5003a8348ffd131e5bb60314644b4",
+      "image": "00037.png",
+      "cosine": 0.28452813625335693
+    },
+    {
+      "id": "576e53c2cf65124ca47bd0f9df68acac9919a7fb",
+      "image": "00038.png",
+      "cosine": 0.36239928007125854
+    },
+    {
+      "id": "b4bf14c9bcfc755a91be84415e13f314493c55c2",
+      "image": "00039.png",
+      "cosine": 0.3795012831687927
+    },
+    {
+      "id": "4a7fbbfc05bf8ef0df11d84550ed07bfdd122f02",
+      "image": "00040.png",
+      "cosine": 0.3243793249130249
+    },
+    {
+      "id": "6028a889f253105452e20fc254429a6528e99a4a",
+      "image": "00041.png",
+      "cosine": 0.302598237991333
+    },
+    {
+      "id": "03cb321aa9c8aeecf650af3b48d5d12788b00951",
+      "image": "00042.png",
+      "cosine": 0.3418577313423157
+    },
+    {
+      "id": "97e7bcae683df7efd187bf0b0d50820bfdb06100",
+      "image": "00043.png",
+      "cosine": 0.31969648599624634
+    },
+    {
+      "id": "416295826a1266d00312f202616b6f5fc5f73d87",
+      "image": "00044.png",
+      "cosine": 0.32832038402557373
+    },
+    {
+      "id": "8c8836f26a46ff1471b22219f099c06986915902",
+      "image": "00045.png",
+      "cosine": 0.3225545287132263
+    },
+    {
+      "id": "336658175f6434a2ec19d391d6c1da1f940140d6",
+      "image": "00046.png",
+      "cosine": 0.312673419713974
+    },
+    {
+      "id": "f2ea9eaefff5709a3e3050f7e716c363324074a7",
+      "image": "00047.png",
+      "cosine": 0.30394965410232544
+    },
+    {
+      "id": "c45d90ded5446262577601ec8ee9d234ce2a5be9",
+      "image": "00048.png",
+      "cosine": 0.3135361671447754
+    },
+    {
+      "id": "075946a328bc6bde8ecf762cf288eab0368e5dc9",
+      "image": "00049.png",
+      "cosine": 0.3078688979148865
+    },
+    {
+      "id": "e8b2f0538ac1c9890b1bd93ad585e9fa7a0fcf70",
+      "image": "00050.png",
+      "cosine": 0.2878548204898834
+    },
+    {
+      "id": "f0b1ca457977c0b281720dfe3b5fab525af25cd1",
+      "image": "00051.png",
+      "cosine": 0.3119698166847229
+    },
+    {
+      "id": "ca615253b26caf12c5081298d70d40b2df65436f",
+      "image": "00052.png",
+      "cosine": 0.35563287138938904
+    },
+    {
+      "id": "7dfa7e29c6a30a6dbb3626e17c6495174c1ea2d9",
+      "image": "00053.png",
+      "cosine": 0.29669204354286194
+    },
+    {
+      "id": "0fc220e8f6bf1ba6c7cf6be72b58cacad87e249d",
+      "image": "00054.png",
+      "cosine": 0.3002954125404358
+    },
+    {
+      "id": "e8ce285acb4ab84dd33f9bae9bc4e375c1c408ea",
+      "image": "00055.png",
+      "cosine": 0.3536939024925232
+    },
+    {
+      "id": "a628fe8f4073877fba827278a46d13eaedecdc60",
+      "image": "00056.png",
+      "cosine": 0.3321864902973175
+    },
+    {
+      "id": "1a4eb96580489dbee758c5155ff4e6baa7827f58",
+      "image": "00057.png",
+      "cosine": 0.40675872564315796
+    },
+    {
+      "id": "ece18845d7bb41745730a114b25eb788292caa29",
+      "image": "00058.png",
+      "cosine": 0.3273780345916748
+    },
+    {
+      "id": "eea10b4d76db43041cfda4612597732417f8a3fd",
+      "image": "00059.png",
+      "cosine": 0.3171389102935791
+    },
+    {
+      "id": "f0bd0c6e3bb9a00ab2b9c6ff2d0e40ba7303788d",
+      "image": "00060.png",
+      "cosine": 0.3189069330692291
+    },
+    {
+      "id": "6c7f40949f941b285e150e4abad175745e03fa03",
+      "image": "00061.png",
+      "cosine": 0.34323829412460327
+    },
+    {
+      "id": "fe50f4881e85e411ba83b354fe5f566483d91252",
+      "image": "00062.png",
+      "cosine": 0.4184776544570923
+    },
+    {
+      "id": "f701a1da9af63b533e4fa356afe6dc07fc8f8236",
+      "image": "00063.png",
+      "cosine": 0.27548760175704956
+    },
+    {
+      "id": "b0364a7315ee06da71ad4d0a77aebad0cbba851e",
+      "image": "00064.png",
+      "cosine": 0.3975452482700348
+    },
+    {
+      "id": "a95e39e1a369316daf1f21ffb88e1cce95834e08",
+      "image": "00065.png",
+      "cosine": 0.32378119230270386
+    },
+    {
+      "id": "d530211f2c591edb40ef8308f6f7d0be6ca8af25",
+      "image": "00066.png",
+      "cosine": 0.28659939765930176
+    },
+    {
+      "id": "4ed08889d7e367d71e7baccd2f03c7c480d8bb9e",
+      "image": "00067.png",
+      "cosine": 0.3323548138141632
+    },
+    {
+      "id": "dcad6f0bfa612212b9a3f612cbb2e8165ef5c9aa",
+      "image": "00068.png",
+      "cosine": 0.24548150599002838
+    },
+    {
+      "id": "07e25ab4c0872036f0b92b35aae2df23cfb74910",
+      "image": "00069.png",
+      "cosine": 0.3225424885749817
+    },
+    {
+      "id": "608c8fc8b0718251e0cfe1204eb7ecb7e864a707",
+      "image": "00070.png",
+      "cosine": 0.39346766471862793
+    },
+    {
+      "id": "cd3fa404f3a2192b8e48c52569317beb83c97a3b",
+      "image": "00071.png",
+      "cosine": 0.33471471071243286
+    },
+    {
+      "id": "c0b95cfa21c0154672d3f01d175d8488313f79a1",
+      "image": "00072.png",
+      "cosine": 0.33227530121803284
+    },
+    {
+      "id": "793a3f63d8ce722ccecc33559ad210b6f586abda",
+      "image": "00073.png",
+      "cosine": 0.290814608335495
+    },
+    {
+      "id": "9d929efd14307aa0e20c19ccead3dbac283ce492",
+      "image": "00074.png",
+      "cosine": 0.38289567828178406
+    },
+    {
+      "id": "503d602c5f4f9d5c8df6134d527ba8aa7f0825be",
+      "image": "00075.png",
+      "cosine": 0.2992873787879944
+    },
+    {
+      "id": "b1619ea2bb397a3d7eae65fd3bb56080bd653e7e",
+      "image": "00076.png",
+      "cosine": 0.3153810203075409
+    },
+    {
+      "id": "07d8f615e668ddc91ac6a8adc53cdbe27da320ce",
+      "image": "00077.png",
+      "cosine": 0.3254178762435913
+    },
+    {
+      "id": "81175baa37e90f5d4407a5a620a53982f2df295f",
+      "image": "00078.png",
+      "cosine": 0.3077166974544525
+    },
+    {
+      "id": "833c975829f7c69cbc8888a5faec7fddbc155dd6",
+      "image": "00079.png",
+      "cosine": 0.36253371834754944
+    },
+    {
+      "id": "2b2af4947d52874376ee13e0de0499d05bf7bfa1",
+      "image": "00080.png",
+      "cosine": 0.29676133394241333
+    },
+    {
+      "id": "4b3ffd21ad92972b0dbb662bc42e9fe48d1bcd7e",
+      "image": "00081.png",
+      "cosine": 0.3724280893802643
+    },
+    {
+      "id": "b1fcfb5c03a70b8508af09863097402d26ed8cb1",
+      "image": "00082.png",
+      "cosine": 0.35689249634742737
+    },
+    {
+      "id": "52333f6590dbb1ffacecc9ff00f4ba6bf51fc1c9",
+      "image": "00083.png",
+      "cosine": 0.3182098865509033
+    },
+    {
+      "id": "1b70063dc98591077d7e58879d13958b151105fd",
+      "image": "00084.png",
+      "cosine": 0.3039318919181824
+    },
+    {
+      "id": "e11905439059180fd5b6de9bd974633b00c48788",
+      "image": "00085.png",
+      "cosine": 0.29263603687286377
+    },
+    {
+      "id": "57d80f549f3711a1b158175d145388c7fc88e8f8",
+      "image": "00086.png",
+      "cosine": 0.37080270051956177
+    },
+    {
+      "id": "61a7e0c8aed7546659d65a0f35e958483a9e5e63",
+      "image": "00087.png",
+      "cosine": 0.28753048181533813
+    },
+    {
+      "id": "45e99b7ca9e7eca44dd9e991142b6f3e036a5880",
+      "image": "00088.png",
+      "cosine": 0.29693344235420227
+    },
+    {
+      "id": "1d4b9028fbb2a17855f67a0901c2626e36550f0b",
+      "image": "00089.png",
+      "cosine": 0.3112453818321228
+    },
+    {
+      "id": "b6e8e1dc24ec7d2861ca2fff00cd396fe6992221",
+      "image": "00090.png",
+      "cosine": 0.3015754818916321
+    },
+    {
+      "id": "71ee6ed4a1e12f472a1f6ba560f01cea19bc1da8",
+      "image": "00091.png",
+      "cosine": 0.3168832063674927
+    },
+    {
+      "id": "051dc6696405b24ed43e77070603dd4cd4073d65",
+      "image": "00092.png",
+      "cosine": 0.23951397836208344
+    },
+    {
+      "id": "79ae2f82e080179f0a52156d67b599df4b96330d",
+      "image": "00093.png",
+      "cosine": 0.3189677894115448
+    },
+    {
+      "id": "1ef932d13d9141b07f35bbf7377b1680cba379de",
+      "image": "00094.png",
+      "cosine": 0.3360002636909485
+    },
+    {
+      "id": "88e08d78556954c5d57d7d137a4a54b858197ad0",
+      "image": "00095.png",
+      "cosine": 0.339325487613678
+    },
+    {
+      "id": "0ac9e9419c7124e90052e5c925250b8bc9a1402f",
+      "image": "00096.png",
+      "cosine": 0.3902577757835388
+    },
+    {
+      "id": "b7f8d1092d09d7db9acf8c28c0960982a14e9451",
+      "image": "00097.png",
+      "cosine": 0.3466852307319641
+    },
+    {
+      "id": "179ec470694fb1d918920479224df5249ea8bff6",
+      "image": "00098.png",
+      "cosine": 0.34938666224479675
+    },
+    {
+      "id": "2b660817c9d4338fe91d6e0f51920636597db244",
+      "image": "00099.png",
+      "cosine": 0.30752843618392944
+    }
+  ],
+  "mean_clip_cosine": 0.3255339968204498,
+  "generation_fid": 178.05665026011565
+}

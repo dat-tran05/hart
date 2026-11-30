@@ -1,6 +1,6 @@
 # HART inference experiment log
 
-[Morning report](morning-report.html) · [Completed development and held-out comparisons](#november-29-2026--morning-confirmation-and-held-out-evaluation) · [Decoder measurements](#november-29-2026--decoder-on-real-hart-latents)
+[100-prompt comparison](results/mjhq100/README.md) · [Morning report](morning-report.html) · [Completed development and held-out comparisons](#november-29-2026--morning-confirmation-and-held-out-evaluation) · [Decoder measurements](#november-29-2026--decoder-on-real-hart-latents)
 
 **Latest confirmed result · November 29.** Fused rotary and the fused RMSNorm tail saved a median of 0.352 s per development image and 0.370 s per held-out image. All 40 unique seeded PNGs matched eager HART. The optional layer-by-layer cache release on the final grid lowered sampled peak live tensor memory by 1.38 GiB. Raw measurements and the smaller follow-up screens appear in the dated entries below.
 
@@ -318,3 +318,25 @@ Captured the input to the VAE from one development prompt and one held-out promp
 **Whole-image native RMSNorm result.** Both variants matched all ten development comparisons (five prompts in opposite orders) and two fresh held-out warmup prompts. Applying the FP16 weight separately made both alternatives slower than the fused-tail finalist. With native FP16 input, the median paired time **increased by 0.173 s** (95% prompt bootstrap 0.118–0.288 s slower). With explicit FP32 input it **increased by 0.216 s** (0.208–0.254 s slower). Each alternative won 2/10 comparisons. Retain fused rotary plus the existing fused RMSNorm tail. [Full-image normalization comparisons](../samples/morning-exact-02/native-summary.json)
 
 **Morning closeout.** Stopped at 9:07 a.m. ET after 27.26 minutes of supervised load over 87.41 minutes wall time. The guard launched 13 bursts, including one decoder setup attempt whose reference lookup selected the wrong experiment record. After correcting the lookup, both real latents reproduced their recorded eager hashes before timing. AC was present in all 994 readings. All 310 active thermal readings were nominal. The 37 fair readings occurred during idle monitoring. There were ten memory-warning readings and zero critical readings. No resource pause or serious/critical thermal event occurred in this window. All workers exited. [Session totals](../samples/morning-exact-02/session-summary.json) · [Final morning report](morning-report.html)
+
+## November 29, 2026 · Merged performance runner smoke test
+
+Ran the MJHQ shell wrapper on the M3 Max at revision `02a4fc7` with FP16, batch 1, and the stored checkpoint weights. The first attempt completed two baseline trials and stopped during the finalist run after 30 seconds of elevated memory pressure. The thermal state was nominal. After five minutes of normal conditions, the retry completed both modes and exited successfully.
+
+The retry built a ten-category manifest and timed its first prompt at the same seed in both modes. Each mode ran one untimed peak-memory generation, one untraced timed pass, and one traced diagnostic pass. Baseline took 7.727 s end to end (7.405 s generation), and fused rotary plus the fused RMSNorm tail took 7.301 s (7.106 s generation). Both sampled driver peaks were 11.217 GiB. Verified both summary rows, matching prompt IDs and seeds, and nine resize fallback events per diagnostic pass. This single timing pair checks runner functionality. Image equality, FID and CLIP were outside this run. [Summary CSV](../evaluation-results/partial-b1-20261129-110905-retry/matrix/summary.csv) · [Raw trials](../evaluation-results/partial-b1-20261129-110905-retry/matrix/trials.csv)
+
+## November 29, 2026 · 100-prompt MJHQ evaluation attempt
+
+Prepared 100 MJHQ prompts, ten per category, with seed 1 and the interleaved selector. All IDs were disjoint from the earlier development and held-out sets. Verified the 100 matching 1024×1024 reference JPEGs against their official ZIP entries. The intended comparison used batch 1, FP16, no EMA, two warmups per model, and one timed generation per prompt per model.
+
+The first attempt saved two baseline images and stopped after 30 seconds of continuous macOS memory warning. After five minutes of normal readings, a retry allowed two minutes of continuous memory warning. It saved 14 readable baseline images before the thermal state reached fair, about 51 seconds into the final memory warning. The two attempts began with the same prompt IDs. AC power remained connected. Neither attempt reached the finalist or scoring, so this run has no paired latency, peak-memory comparison, CLIP, or FID-100 result.
+
+[Prompt manifest](../samples/mjhq-eval100-inputs/prompts.jsonl) · [Resource readings](../samples/mjhq-eval100-inputs/conditions.jsonl) · [Saved baseline images](../evaluation-results/mjhq100-b1-retry/matrix/quality/00-baseline-float16-no-ema-b1/)
+
+## November 29, 2026 · Completed 100-prompt MJHQ comparison
+
+Evaluated all 100 prompts from the interrupted attempt in ten-prompt blocks at batch 1 on the M3 Max. Each model received the same prompt and seed, with two untimed warmups per worker. The fused rotary + RMSNorm configuration reproduced all 100 baseline RGB images pixel-for-pixel. Each model scored mean CLIP cosine 0.32553 and generation FID-100 178.057 against the 100 matching references.
+
+Median end-to-end latency fell from 8.841 s to 8.202 s (1.078×), and p95 fell from 10.022 s to 9.619 s. The finalist won 87/100 prompt comparisons with a median paired saving of 0.588 s (95% prompt-bootstrap interval 0.459–0.717 s). Aggregate throughput rose from 0.1114 to 0.1197 images/s. Both sampled peak Metal allocations rounded to 12.483 GiB. The blocked run took 84.5 minutes including model reloads, warmups, cooldowns and CPU scoring. AC stayed connected and no block required a resource-triggered interruption.
+
+[Evaluation digest](results/mjhq100/README.md) · [Per-prompt results](results/mjhq100/trials.csv) · [Machine-readable summary](results/mjhq100/summary.json)

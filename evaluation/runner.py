@@ -6,7 +6,8 @@ import hashlib
 import os
 import random
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from threading import Event, Lock
 from time import perf_counter
@@ -107,9 +108,22 @@ def mps_memory() -> dict[str, int] | None:
     return {"current_allocated_bytes": int(torch.mps.current_allocated_memory()), "driver_allocated_bytes": int(torch.mps.driver_allocated_memory())}
 
 
-def sample_generation_peak(model, generate_images):
-    """Sample Metal driver allocation in bytes during a separate generation."""
-    # Sample during a separate warm-up batch so polling cannot affect timed trials.
+@contextmanager
+def _measure_mps_stage(seconds, name):
+    torch.mps.synchronize()
+    started = perf_counter()
+    yield
+    torch.mps.synchronize()
+    seconds[name] = seconds.get(name, 0.0) + (perf_counter() - started)
+
+
+def mps_stage_timer(seconds):
+    return partial(_measure_mps_stage, seconds)
+
+
+@contextmanager
+def sampled_driver_memory(model, *, synchronize_decoder=False):
+    """Record sampled driver allocation around the caller's generation."""
     peaks = {"before_decoder": 0, "decoder": 0}
     phase = "before_decoder"
     stop = Event()
@@ -127,7 +141,8 @@ def sample_generation_peak(model, generate_images):
     def enter_decoder(module, inputs):
         nonlocal phase
         if phase != "decoder":
-            torch.mps.synchronize()
+            if synchronize_decoder:
+                torch.mps.synchronize()
             sample()
             phase = "decoder"
 
@@ -135,11 +150,17 @@ def sample_generation_peak(model, generate_images):
         sample()
         monitor = pool.submit(poll)
         try:
-            images = generate_images()
-            torch.mps.synchronize()
+            yield peaks
             sample()
-            del images
         finally:
             stop.set()
             monitor.result()
+
+
+def sample_generation_peak(model, generate_images):
+    """Measure a separate warmup for the standalone batch benchmark."""
+    with sampled_driver_memory(model, synchronize_decoder=True) as peaks:
+        images = generate_images()
+        torch.mps.synchronize()
+    del images
     return peaks

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import nullcontext
 from itertools import product
 from pathlib import Path
 from statistics import median
@@ -23,8 +24,9 @@ from typing import Any
 
 import torch
 
+from evaluation.quality import prepare_references, save_quality_image, score_images
 from evaluation.run_smoke import read_jsonl
-from evaluation.runner import generate, load_models, mps_memory, resolve_device, sample_generation_peak
+from evaluation.runner import generate, load_models, mps_memory, resolve_device, mps_stage_timer, sampled_driver_memory
 from sample_mps import configure_mps_model
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 
@@ -78,6 +80,7 @@ def worker(args: argparse.Namespace) -> int:
             "max_token_length": args.max_token_length,
             "prompts": str(args.prompts),
             "prompt_schedule": args.prompt_schedule,
+            "profile": args.profile,
             "batch_seed_policy": "first_manifest_record",
         },
         "status": "success",
@@ -87,47 +90,53 @@ def worker(args: argparse.Namespace) -> int:
     try:
         device = resolve_device("mps")
         records = read_jsonl(Path(args.prompts))
+        if args.image_dir:
+            args.image_dir.mkdir()
+            pending = {str(record["id"]): i for i, record in enumerate(records)}
         models = load_models(args.model_path, args.text_model_path, device, dtype, args.use_ema)
         finalist = args.model_mode == "finalist"
         configure_mps_model(models[0], dtype, "fused-rope" if finalist else "baseline", fused_rmsnorm=finalist)
         result["memory_after_load"] = mps_memory()
 
-        def infer(batch):
+        def infer(batch, timer=nullcontext):
             return generate(*models, [row["prompt"] for row in batch], int(batch[0].get("seed", args.seed)),
-                            device, dtype, args.max_token_length, args.cfg, False)
+                            device, dtype, args.max_token_length, args.cfg, False, stage_timer=timer)
 
         set_profile_enabled(False)
         for i in range(args.warmup):
             infer(records_for_batch(records, args.batch_size, args.prompt_schedule, i))
 
-        first_batch = records_for_batch(records, args.batch_size, args.prompt_schedule, 0)
-        result["sampled_peak_driver_bytes_by_stage"] = sample_generation_peak(models[0], lambda: infer(first_batch)[0])
+        set_profile_enabled(args.profile)
         for trial in range(args.trials):
             prompt_records = records_for_batch(records, args.batch_size, args.prompt_schedule, trial)
             generation_seed = int(prompt_records[0].get("seed", args.seed))
             reset_profile_events()
-            # Same batch and RNG seed for both passes. Only the control supplies latency.
-            for traced in ((False, True) if trial % 2 == 0 else (True, False)):
-                set_profile_enabled(traced)
-                image, elapsed = infer(prompt_records)
-                del image
-                if traced:
-                    traced_timings = elapsed
-                else:
-                    timings = elapsed
+            stage_seconds = {}
+            timer = mps_stage_timer(stage_seconds) if args.profile else nullcontext
+            with sampled_driver_memory(models[0]) as peaks:
+                image, timings = infer(prompt_records, timer)
+            if args.image_dir:
+                for offset, record in enumerate(prompt_records):
+                    index = pending.pop(str(record["id"]), None)
+                    if index is not None:
+                        save_quality_image(image[offset], args.image_dir / f"{index:05d}.png")
+            del image
             events = profile_events()
             result["trials"].append({
                 "trial": trial,
                 "timings": timings,
-                "traced_timings": traced_timings,
+                "stage_seconds": stage_seconds,
+                "sampled_peak_driver_bytes": max(peaks.values()),
                 "fallback_events": events,
-                "fallback_seconds": sum(event["seconds"] for event in events),
+                "fallback_seconds": sum(event["seconds"] for event in events) if args.profile else None,
                 "mps_memory": mps_memory(),
                 "prompt_ids": [str(record["id"]) for record in prompt_records],
                 "prompt_categories": [str(record.get("category", "")) for record in prompt_records],
                 "prompt_seeds": [int(record.get("seed", args.seed)) for record in prompt_records],
                 "generation_seed": generation_seed,
             })
+        if args.image_dir and pending:
+            raise ValueError(f"{len(pending)} quality prompts never appeared in a timed batch")
     except RuntimeError as error:
         result["status"] = "oom" if is_oom(error) else "error"
         result["error"] = str(error)
@@ -142,17 +151,18 @@ def worker(args: argparse.Namespace) -> int:
     return 0
 
 
-def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, batch_size: int, output: Path) -> list[str]:
+def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, batch_size: int, output: Path, prompts: Path) -> list[str]:
     return [
         sys.executable, "-m", "evaluation.profile_mps_matrix", "--worker",
         "--worker-output", str(output), "--model-path", args.model_path,
-        "--text-model-path", args.text_model_path, "--prompts", str(args.prompts),
+        "--text-model-path", args.text_model_path, "--prompts", str(prompts),
         "--model-mode", model_mode, "--precision", precision, "--batch-size", str(batch_size),
         "--warmup", str(args.warmup), "--trials", str(args.trials),
         "--seed", str(args.seed), "--cfg", str(args.cfg),
         "--max-token-length", str(args.max_token_length),
         "--prompt-schedule", args.prompt_schedule,
         "--use-ema" if use_ema else "--no-use-ema",
+        *(["--profile"] if args.profile else []),
     ]
 
 
@@ -175,6 +185,28 @@ def parent(args: argparse.Namespace) -> int:
 
     output_dir = args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
+    quality = args.clip or args.fid
+    prompt_path = args.prompts
+    if quality:
+        # Every cell must time and score the same IDs. A cyclic schedule can
+        # visit at most trials * batch_size records; a fixed one only one batch.
+        records = read_jsonl(prompt_path)
+        limit = min(batches) * (args.trials if args.prompt_schedule == "cycle" else 1)
+        cohort = records[:limit]
+        if len({str(row["id"]) for row in cohort}) != len(cohort):
+            raise ValueError("quality scoring requires unique prompt IDs in the selected manifest")
+        if args.fid:
+            from importlib.util import find_spec
+            if find_spec("cleanfid") is None:
+                raise ValueError("Install clean-fid in the evaluation Python environment to use --fid")
+        quality_dir = output_dir / "quality"
+        quality_dir.mkdir(exist_ok=False)
+        references = quality_dir / "references" if args.fid else None
+        if args.fid:
+            prepare_references(cohort, args.reference_dir, references)
+        prompt_path = quality_dir / "prompts.jsonl"
+        prompt_path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in cohort), encoding="utf-8")
+        print(f"Timing and scoring {len(cohort)} unique prompts per configuration.", flush=True)
     temporary_dir = Path(tempfile.mkdtemp(prefix="hart-mps-matrix-", dir=output_dir))
     cells: list[dict[str, Any]] = []
     for i, (precision, ema_mode, batch_size, mode) in enumerate(product(precisions, ema_modes, batches, modes)):
@@ -182,23 +214,31 @@ def parent(args: argparse.Namespace) -> int:
         config = dict(precision=precision, use_ema=use_ema, batch_size=batch_size, model_mode=mode)
         cell_path = temporary_dir / f"cell-{i}.json"
         print(f"Running {mode}, {precision}, {ema_mode}, batch {batch_size}...", flush=True)
-        completed = subprocess.run(configuration_args(args, mode, precision, use_ema, batch_size, cell_path))
+        command = configuration_args(args, mode, precision, use_ema, batch_size, cell_path, prompt_path)
+        if quality:
+            image_dir = quality_dir / f"{i:02d}-{mode}-{precision}-{ema_mode}-b{batch_size}"
+            command.extend(["--image-dir", str(image_dir)])
+        completed = subprocess.run(command)
         if completed.returncode or not cell_path.exists():
             cell = dict(configuration=config, status="subprocess_error",
                         error=f"worker exited with status {completed.returncode}; no usable result", trials=[])
         else:
             cell = json.loads(cell_path.read_text(encoding="utf-8"))
+        if quality and cell["status"] == "success":
+            cell["image_dir"] = str(image_dir)
         cells.append(cell)
         if cell["status"] != "success":
             print(f"{config}: {cell['status']} — {cell['error']}", file=sys.stderr, flush=True)
 
     trial_rows: list[dict[str, Any]] = []
+    stage_rows = []
     fallback_rows: list[dict[str, Any]] = []
     summary_rows: list[dict[str, Any]] = []
     for cell in cells:
         config = cell["configuration"]
         base = {
             "model_mode": config["model_mode"],
+            "profile": args.profile,
             "precision": config["precision"],
             "use_ema": config["use_ema"],
             "batch_size": config["batch_size"],
@@ -207,6 +247,16 @@ def parent(args: argparse.Namespace) -> int:
         if cell["status"] != "success":
             summary_rows.append({**base, "error": cell["error"]})
             continue
+        quality_fields = {}
+        if quality:
+            try:
+                cell["quality"] = score_images(cohort, Path(cell["image_dir"]),
+                                               args.clip_model if args.clip else None, references)
+                quality_fields = {k: v for k, v in cell["quality"].items() if k != "clip_samples"}
+            except Exception as error:
+                cell.update(status="quality_error", error=str(error))
+                base["status"] = cell["status"]
+                print(f"Scoring failed for {cell['image_dir']}: {error}", file=sys.stderr)
         for trial in cell["trials"]:
             timings = trial["timings"]
             memory = trial["mps_memory"] or {}
@@ -216,9 +266,9 @@ def parent(args: argparse.Namespace) -> int:
                 "generation_seconds": timings["generation_seconds"],
                 "end_to_end_seconds": timings["end_to_end_seconds"],
                 "throughput_images_per_second": config["batch_size"] / timings["end_to_end_seconds"],
-                "traced_generation_seconds": trial["traced_timings"]["generation_seconds"],
+                "sampled_peak_driver_bytes": trial["sampled_peak_driver_bytes"],
                 "fallback_seconds": trial["fallback_seconds"],
-                "fallback_count": len(trial["fallback_events"]),
+                "fallback_count": len(trial["fallback_events"]) if args.profile else None,
                 "current_allocated_bytes": memory.get("current_allocated_bytes", ""),
                 "driver_allocated_bytes": memory.get("driver_allocated_bytes", ""),
                 "prompt_ids": json.dumps(trial["prompt_ids"]),
@@ -226,6 +276,8 @@ def parent(args: argparse.Namespace) -> int:
                 "prompt_seeds": json.dumps(trial["prompt_seeds"]),
                 "generation_seed": trial["generation_seed"],
             })
+            for name, seconds in trial["stage_seconds"].items():
+                stage_rows.append({**base, "trial": trial["trial"], "stage": name, "seconds": seconds})
             for event_index, event in enumerate(trial["fallback_events"]):
                 fallback_rows.append({**base, "trial": trial["trial"], "event_index": event_index, **event})
 
@@ -240,52 +292,64 @@ def parent(args: argparse.Namespace) -> int:
         median_end_to_end = median(end_to_end)
         summary_rows.append({
             **base,
-            "error": "",
+            **quality_fields,
+            "error": cell["error"],
             "trial_count": len(cell["trials"]),
             "median_text_encoding_seconds": median(text),
             "median_generation_seconds": median(generation),
             "median_end_to_end_seconds": median_end_to_end,
             "p95_end_to_end_seconds": percentile95(end_to_end),
             "median_throughput_images_per_second": config["batch_size"] / median_end_to_end,
-            "median_fallback_seconds": median(fallbacks),
+            "median_fallback_seconds": median(fallbacks) if args.profile else None,
             "fallback_percent_of_generation": median(
-                100 * t["fallback_seconds"] / t["traced_timings"]["generation_seconds"] for t in cell["trials"]
-            ),
-            "sampled_peak_driver_bytes": max(cell["sampled_peak_driver_bytes_by_stage"].values()),
+                100 * t["fallback_seconds"] / t["timings"]["generation_seconds"] for t in cell["trials"]
+            ) if args.profile else None,
+            "sampled_peak_driver_bytes": max(t["sampled_peak_driver_bytes"] for t in cell["trials"]),
             "current_allocated_bytes": final_memory.get("current_allocated_bytes", ""),
             "driver_allocated_bytes": final_memory.get("driver_allocated_bytes", ""),
         })
 
     write_csv(output_dir / "trials.csv", trial_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "trial",
+        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial",
         "text_encoding_seconds", "generation_seconds", "end_to_end_seconds",
         "throughput_images_per_second", "fallback_seconds", "fallback_count",
         "current_allocated_bytes", "driver_allocated_bytes",
-        "traced_generation_seconds", "prompt_ids", "prompt_categories",
+        "sampled_peak_driver_bytes", "prompt_ids", "prompt_categories",
         "prompt_seeds", "generation_seed",
     ])
+    if args.profile:
+        write_csv(output_dir / "stage_timings.csv", stage_rows, [
+            "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial", "stage", "seconds",
+        ])
     write_csv(output_dir / "fallback_events.csv", fallback_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "trial", "event_index",
+        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial", "event_index",
         "name", "seconds", "source_height", "source_width", "target_height", "target_width",
     ])
     write_csv(output_dir / "summary.csv", summary_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "error", "trial_count",
+        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "error", "trial_count",
         "median_text_encoding_seconds", "median_generation_seconds",
         "median_end_to_end_seconds", "p95_end_to_end_seconds",
         "median_throughput_images_per_second", "median_fallback_seconds",
         "fallback_percent_of_generation", "sampled_peak_driver_bytes", "current_allocated_bytes", "driver_allocated_bytes",
+        *(["quality_sample_count"] if quality else []),
+        *(["mean_clip_cosine"] if args.clip else []),
+        *(["generation_fid"] if args.fid else []),
     ])
     (output_dir / "metadata.json").write_text(json.dumps({
-        "schema_version": 2,
+        "schema_version": 3,
         "matrix": {
             "model_modes": modes, "precisions": precisions, "ema_modes": ema_modes, "batch_sizes": batches,
             "warmup": args.warmup, "trials": args.trials, "seed": args.seed,
             "cfg": args.cfg, "max_token_length": args.max_token_length,
             "model_path": args.model_path, "text_model_path": args.text_model_path,
-            "prompts": str(args.prompts),
+            "source_manifest": str(args.prompts),
+            "prompts": str(prompt_path),
             "prompt_schedule": args.prompt_schedule,
+            "profile": args.profile,
             "batch_seed_policy": "first_manifest_record",
-            "prompts_sha256": hashlib.sha256(args.prompts.read_bytes()).hexdigest(),
+            "prompts_sha256": hashlib.sha256(prompt_path.read_bytes()).hexdigest(),
+            "clip_model": args.clip_model if args.clip else None,
+            "fid_reference_dir": str(args.reference_dir) if args.fid else None,
         },
         "torch_version": torch.__version__,
         "device": "mps",
@@ -316,6 +380,12 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--cfg", type=float, default=4.5)
     parser.add_argument("--max-token-length", type=int, default=300)
+    parser.add_argument("--profile", action="store_true", help="Measure transformer scales, diffusion, decoding, and CPU fallback during each timed batch")
+    parser.add_argument("--clip", action="store_true", help="Score saved timed images with CLIP on CPU")
+    parser.add_argument("--fid", action="store_true", help="Compute clean-mode generation FID on CPU")
+    parser.add_argument("--clip-model", default="checkpoints/clip-vit-base-patch32")
+    parser.add_argument("--reference-dir", type=Path, help="MJHQ reference images named by prompt ID")
+    parser.add_argument("--image-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--precision", choices=("float16", "float32"), help=argparse.SUPPRESS)

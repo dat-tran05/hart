@@ -17,14 +17,20 @@ Downloads only MJHQ meta_data.json; it never downloads mjhq30k_imgs.zip.
 Options:
   --model-path PATH       HART checkpoint llm directory (required).
   --text-model-path PATH  Qwen text-model directory (required).
-  --dataset-dir PATH      Persistent cache for Hugging Face metadata (required).
+  --dataset-dir PATH      Persistent cache for MJHQ metadata (required unless --prompts is given).
   --output-dir PATH       Empty/new result directory (required).
+  --prompts PATH          Existing MJHQ JSONL manifest; bypass metadata download/selection.
+  --clip                  Report mean CLIP image/prompt cosine on the timed images.
+  --fid                   Report generation FID against references for the timed IDs.
+  --reference-dir PATH    Extracted MJHQ JPEGs/PNGs named by ID (required for --fid).
+  --clip-model PATH       CLIP checkpoint (default: checkpoints/clip-vit-base-patch32).
   --per-category N        MJHQ prompts per category (default: 10).
   --batch-sizes LIST      Comma-separated batch sizes (default: 1,2).
   --ema-modes LIST        no-ema (default), ema, or both comma-separated.
   --model-modes LIST      baseline,finalist (default); finalist uses fused rotary + RMSNorm.
   --warmup N              Warm-up generations per matrix cell (default: 2).
-  --trials N              Matched timed/diagnostic pairs per cell (default: 10).
+  --trials N              Timed batches per configuration (default: 10).
+  --profile               Record stage and fallback timings during each generation.
   --python PATH           Python executable (default: $PYTHON_BIN, then .venv/bin/python, then python3).
   -h, --help              Show this help.
 EOF
@@ -34,6 +40,9 @@ MODEL_PATH=""
 TEXT_MODEL_PATH=""
 DATASET_DIR=""
 OUTPUT_DIR=""
+PROMPTS=""
+CLIP_MODEL="checkpoints/clip-vit-base-patch32"
+MATRIX_ARGS=()
 PER_CATEGORY=10
 BATCH_SIZES="1,2"
 EMA_MODES="no-ema"
@@ -48,6 +57,10 @@ while [[ $# -gt 0 ]]; do
     --text-model-path) TEXT_MODEL_PATH=${2:?missing value}; shift 2 ;;
     --dataset-dir) DATASET_DIR=${2:?missing value}; shift 2 ;;
     --output-dir) OUTPUT_DIR=${2:?missing value}; shift 2 ;;
+    --prompts) PROMPTS=${2:?missing value}; shift 2 ;;
+    --clip|--fid|--profile) MATRIX_ARGS+=("$1"); shift ;;
+    --reference-dir) MATRIX_ARGS+=("$1" "${2:?missing value}"); shift 2 ;;
+    --clip-model) CLIP_MODEL=${2:?missing value}; shift 2 ;;
     --per-category) PER_CATEGORY=${2:?missing value}; shift 2 ;;
     --ema-modes) EMA_MODES=${2:?missing value}; shift 2 ;;
     --model-modes) MODEL_MODES=${2:?missing value}; shift 2 ;;
@@ -60,7 +73,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-[[ -n "$MODEL_PATH" && -n "$TEXT_MODEL_PATH" && -n "$DATASET_DIR" && -n "$OUTPUT_DIR" ]] || {
+[[ -n "$MODEL_PATH" && -n "$TEXT_MODEL_PATH" && ( -n "$DATASET_DIR" || -n "$PROMPTS" ) && -n "$OUTPUT_DIR" ]] || {
   usage >&2; exit 2;
 }
 REPO_ROOT=$(git rev-parse --show-toplevel)
@@ -92,11 +105,17 @@ esac
 mkdir -p "$OUTPUT_DIR"
 MANIFEST="$OUTPUT_DIR/mjhq-performance-prompts.jsonl"
 
-"$PYTHON_BIN" -m evaluation.mjhq_subset \
-  --download-dir "$DATASET_DIR" \
-  --per-category "$PER_CATEGORY" \
-  --seed 1 \
-  --output "$MANIFEST"
+if [[ -n "$PROMPTS" ]]; then
+  cp "$PROMPTS" "$MANIFEST"
+else
+  "$PYTHON_BIN" -m evaluation.mjhq_subset \
+    --download-dir "$DATASET_DIR" \
+    --per-category "$PER_CATEGORY" \
+    --seed 1 \
+    --output "$MANIFEST"
+fi
+
+MATRIX_ARGS+=(--clip-model "$CLIP_MODEL")
 
 "$PYTHON_BIN" -m evaluation.profile_mps_matrix \
   --model-path "$MODEL_PATH" \
@@ -109,6 +128,7 @@ MANIFEST="$OUTPUT_DIR/mjhq-performance-prompts.jsonl"
   --batch-sizes "$BATCH_SIZES" \
   --warmup "$WARMUP" \
   --trials "$TRIALS" \
+  "${MATRIX_ARGS[@]}" \
   --output-dir "$OUTPUT_DIR/matrix"
 
 echo "MJHQ performance evaluation completed: $OUTPUT_DIR"
