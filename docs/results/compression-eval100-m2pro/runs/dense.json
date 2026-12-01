@@ -1,0 +1,1814 @@
+{
+ "summary": {
+  "recipe": "dense",
+  "empty_cache_between_images": true,
+  "text_quant": "fp16",
+  "text_storage_mib": null,
+  "cfg_truncate_last": 0,
+  "cfg_truncate_head": false,
+  "diffusion_steps": "default",
+  "attn_window": "off",
+  "prompts": 100,
+  "release_final_kv": true,
+  "text_encoder_freed": true,
+  "median_end_to_end_s": 12.719111082609743,
+  "median_generation_s": 12.442798791453242,
+  "max_peak_driver_gib": 7.9510345458984375,
+  "max_swap_used_mib": 4044.69,
+  "mean_psnr_vs_dense_db": null,
+  "dense_storage_mib": 1396.9405517578125,
+  "sparse_storage_mib": 1396.9398250579834,
+  "ffn_hidden_mean": 4096,
+  "driver_mib_after_run": 2245.625,
+  "mean_clip_cosine": 0.3242690868675709,
+  "generation_fid": 178.35363509000507
+ },
+ "report": {
+  "recipe": {
+   "ffn": 0.0,
+   "ffn_crit": "wanda",
+   "ffn_comp": 1,
+   "ffn_refit": 0,
+   "ffn_skip": "",
+   "sparse": 0.0,
+   "sparse_crit": "wanda",
+   "sparse_on": "all",
+   "w": 16,
+   "g": 128,
+   "awq": 1,
+   "awq_clip": 0,
+   "bits": "",
+   "q_scope": "blocks",
+   "schedule": ""
+  },
+  "ffn_hidden": [
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096,
+   4096
+  ],
+  "awq": {},
+  "layer_bits": {
+   "blocks.0.attn.qkv_proj": 16,
+   "blocks.0.attn.proj": 16,
+   "blocks.0.ffn.gate_proj": 16,
+   "blocks.0.ffn.up_proj": 16,
+   "blocks.0.ffn.down_proj": 16,
+   "blocks.1.attn.qkv_proj": 16,
+   "blocks.1.attn.proj": 16,
+   "blocks.1.ffn.gate_proj": 16,
+   "blocks.1.ffn.up_proj": 16,
+   "blocks.1.ffn.down_proj": 16,
+   "blocks.2.attn.qkv_proj": 16,
+   "blocks.2.attn.proj": 16,
+   "blocks.2.ffn.gate_proj": 16,
+   "blocks.2.ffn.up_proj": 16,
+   "blocks.2.ffn.down_proj": 16,
+   "blocks.3.attn.qkv_proj": 16,
+   "blocks.3.attn.proj": 16,
+   "blocks.3.ffn.gate_proj": 16,
+   "blocks.3.ffn.up_proj": 16,
+   "blocks.3.ffn.down_proj": 16,
+   "blocks.4.attn.qkv_proj": 16,
+   "blocks.4.attn.proj": 16,
+   "blocks.4.ffn.gate_proj": 16,
+   "blocks.4.ffn.up_proj": 16,
+   "blocks.4.ffn.down_proj": 16,
+   "blocks.5.attn.qkv_proj": 16,
+   "blocks.5.attn.proj": 16,
+   "blocks.5.ffn.gate_proj": 16,
+   "blocks.5.ffn.up_proj": 16,
+   "blocks.5.ffn.down_proj": 16,
+   "blocks.6.attn.qkv_proj": 16,
+   "blocks.6.attn.proj": 16,
+   "blocks.6.ffn.gate_proj": 16,
+   "blocks.6.ffn.up_proj": 16,
+   "blocks.6.ffn.down_proj": 16,
+   "blocks.7.attn.qkv_proj": 16,
+   "blocks.7.attn.proj": 16,
+   "blocks.7.ffn.gate_proj": 16,
+   "blocks.7.ffn.up_proj": 16,
+   "blocks.7.ffn.down_proj": 16,
+   "blocks.8.attn.qkv_proj": 16,
+   "blocks.8.attn.proj": 16,
+   "blocks.8.ffn.gate_proj": 16,
+   "blocks.8.ffn.up_proj": 16,
+   "blocks.8.ffn.down_proj": 16,
+   "blocks.9.attn.qkv_proj": 16,
+   "blocks.9.attn.proj": 16,
+   "blocks.9.ffn.gate_proj": 16,
+   "blocks.9.ffn.up_proj": 16,
+   "blocks.9.ffn.down_proj": 16,
+   "blocks.10.attn.qkv_proj": 16,
+   "blocks.10.attn.proj": 16,
+   "blocks.10.ffn.gate_proj": 16,
+   "blocks.10.ffn.up_proj": 16,
+   "blocks.10.ffn.down_proj": 16,
+   "blocks.11.attn.qkv_proj": 16,
+   "blocks.11.attn.proj": 16,
+   "blocks.11.ffn.gate_proj": 16,
+   "blocks.11.ffn.up_proj": 16,
+   "blocks.11.ffn.down_proj": 16,
+   "blocks.12.attn.qkv_proj": 16,
+   "blocks.12.attn.proj": 16,
+   "blocks.12.ffn.gate_proj": 16,
+   "blocks.12.ffn.up_proj": 16,
+   "blocks.12.ffn.down_proj": 16,
+   "blocks.13.attn.qkv_proj": 16,
+   "blocks.13.attn.proj": 16,
+   "blocks.13.ffn.gate_proj": 16,
+   "blocks.13.ffn.up_proj": 16,
+   "blocks.13.ffn.down_proj": 16,
+   "blocks.14.attn.qkv_proj": 16,
+   "blocks.14.attn.proj": 16,
+   "blocks.14.ffn.gate_proj": 16,
+   "blocks.14.ffn.up_proj": 16,
+   "blocks.14.ffn.down_proj": 16,
+   "blocks.15.attn.qkv_proj": 16,
+   "blocks.15.attn.proj": 16,
+   "blocks.15.ffn.gate_proj": 16,
+   "blocks.15.ffn.up_proj": 16,
+   "blocks.15.ffn.down_proj": 16,
+   "blocks.16.attn.qkv_proj": 16,
+   "blocks.16.attn.proj": 16,
+   "blocks.16.ffn.gate_proj": 16,
+   "blocks.16.ffn.up_proj": 16,
+   "blocks.16.ffn.down_proj": 16,
+   "blocks.17.attn.qkv_proj": 16,
+   "blocks.17.attn.proj": 16,
+   "blocks.17.ffn.gate_proj": 16,
+   "blocks.17.ffn.up_proj": 16,
+   "blocks.17.ffn.down_proj": 16,
+   "blocks.18.attn.qkv_proj": 16,
+   "blocks.18.attn.proj": 16,
+   "blocks.18.ffn.gate_proj": 16,
+   "blocks.18.ffn.up_proj": 16,
+   "blocks.18.ffn.down_proj": 16,
+   "blocks.19.attn.qkv_proj": 16,
+   "blocks.19.attn.proj": 16,
+   "blocks.19.ffn.gate_proj": 16,
+   "blocks.19.ffn.up_proj": 16,
+   "blocks.19.ffn.down_proj": 16,
+   "blocks.20.attn.qkv_proj": 16,
+   "blocks.20.attn.proj": 16,
+   "blocks.20.ffn.gate_proj": 16,
+   "blocks.20.ffn.up_proj": 16,
+   "blocks.20.ffn.down_proj": 16,
+   "blocks.21.attn.qkv_proj": 16,
+   "blocks.21.attn.proj": 16,
+   "blocks.21.ffn.gate_proj": 16,
+   "blocks.21.ffn.up_proj": 16,
+   "blocks.21.ffn.down_proj": 16,
+   "blocks.22.attn.qkv_proj": 16,
+   "blocks.22.attn.proj": 16,
+   "blocks.22.ffn.gate_proj": 16,
+   "blocks.22.ffn.up_proj": 16,
+   "blocks.22.ffn.down_proj": 16,
+   "blocks.23.attn.qkv_proj": 16,
+   "blocks.23.attn.proj": 16,
+   "blocks.23.ffn.gate_proj": 16,
+   "blocks.23.ffn.up_proj": 16,
+   "blocks.23.ffn.down_proj": 16
+  },
+  "size": {
+   "params": 732399168,
+   "compressed_layer_params": 679477248,
+   "compressed_layer_nonzero": 679476867,
+   "bits_per_compressed_weight": 16.0,
+   "dense_storage_mib": 1396.9405517578125,
+   "sparse_storage_mib": 1396.9398250579834
+  },
+  "quality": {
+   "quality_sample_count": 100,
+   "clip_samples": [
+    {
+     "id": "afe58326bf18248f48468f556992e1727a28b58b",
+     "image": "00000.png",
+     "cosine": 0.4084005653858185
+    },
+    {
+     "id": "ac0e8069d35028ad45bc4d76bfe5faf5da9dff9e",
+     "image": "00001.png",
+     "cosine": 0.3438112437725067
+    },
+    {
+     "id": "81d1e10bf49dce6574ed07eb0e7977b9c547e1f6",
+     "image": "00002.png",
+     "cosine": 0.28606051206588745
+    },
+    {
+     "id": "171210e9ae4069db7da9d364816e2f6814392daf",
+     "image": "00003.png",
+     "cosine": 0.2755562663078308
+    },
+    {
+     "id": "371d0b9e05e502292a7b9fd967a1c60d6c96f5b8",
+     "image": "00004.png",
+     "cosine": 0.33502718806266785
+    },
+    {
+     "id": "f924275659c0956f67ceb565a4f34d8b19bf708a",
+     "image": "00005.png",
+     "cosine": 0.3441716730594635
+    },
+    {
+     "id": "685b88063d70e0157be04dd6a5469c6908736b22",
+     "image": "00006.png",
+     "cosine": 0.36787158250808716
+    },
+    {
+     "id": "5913986e042fff1253c2457220a9da8999937a4b",
+     "image": "00007.png",
+     "cosine": 0.3057629466056824
+    },
+    {
+     "id": "a147e88359163205828b4475014c200ec3e6d47f",
+     "image": "00008.png",
+     "cosine": 0.29774969816207886
+    },
+    {
+     "id": "6af39345d7c2e65f887c66f10d25a3e07a626bf0",
+     "image": "00009.png",
+     "cosine": 0.30521565675735474
+    },
+    {
+     "id": "56e08277569e85f1f102ed661a9522ccd2908616",
+     "image": "00010.png",
+     "cosine": 0.2990204691886902
+    },
+    {
+     "id": "e42c469cdd80cb3c750c05327df276d3a721b4ae",
+     "image": "00011.png",
+     "cosine": 0.2637050151824951
+    },
+    {
+     "id": "59c7af714cf529cfc5aa35d06578a915a3c99afd",
+     "image": "00012.png",
+     "cosine": 0.4083196818828583
+    },
+    {
+     "id": "b61344ff8035e4f8e5e0ac7aada2f3756e8b4153",
+     "image": "00013.png",
+     "cosine": 0.26740318536758423
+    },
+    {
+     "id": "89113d1f449cf229c7d34ebb2efc69b5abb0a8c4",
+     "image": "00014.png",
+     "cosine": 0.32828211784362793
+    },
+    {
+     "id": "cb7f96081637d7f1533a3bd5c6dc7823b486996e",
+     "image": "00015.png",
+     "cosine": 0.32011786103248596
+    },
+    {
+     "id": "235eae72079aa7e6c6a2cdbb7bb380370d7348be",
+     "image": "00016.png",
+     "cosine": 0.3069508373737335
+    },
+    {
+     "id": "511945d9469bff2f5692cbbab68fd14f5a5f501c",
+     "image": "00017.png",
+     "cosine": 0.28151005506515503
+    },
+    {
+     "id": "359f60a02b4f3b7e8c0cc7ff2ddd06065f95b53f",
+     "image": "00018.png",
+     "cosine": 0.3100314438343048
+    },
+    {
+     "id": "cc556da4df1a35258dc0734c77c71a189201d746",
+     "image": "00019.png",
+     "cosine": 0.3329738974571228
+    },
+    {
+     "id": "d738cc1eb47a1c0401681a3d5ebbd95a991bd415",
+     "image": "00020.png",
+     "cosine": 0.32905301451683044
+    },
+    {
+     "id": "1635adda084ce39a3466530446b834eb998fef87",
+     "image": "00021.png",
+     "cosine": 0.35933706164360046
+    },
+    {
+     "id": "8bce0c4f6c7b0b5dd1443b2afd9d6cd78b288dd0",
+     "image": "00022.png",
+     "cosine": 0.33203887939453125
+    },
+    {
+     "id": "94d602b4354058f6ba2df755814f4374787f12b1",
+     "image": "00023.png",
+     "cosine": 0.3525561988353729
+    },
+    {
+     "id": "01d8648a15680a8acf8daba437f6b5934def65ec",
+     "image": "00024.png",
+     "cosine": 0.2937963008880615
+    },
+    {
+     "id": "85d1567c8bf2772a99100a0a46706a1169df6ae0",
+     "image": "00025.png",
+     "cosine": 0.32896047830581665
+    },
+    {
+     "id": "6d355a3f07d663ba51489854dc76ae6a1d5ac21d",
+     "image": "00026.png",
+     "cosine": 0.3704034984111786
+    },
+    {
+     "id": "6ea48c4c176518d06d7b0a3f24a50ca0cbaae8cb",
+     "image": "00027.png",
+     "cosine": 0.33967673778533936
+    },
+    {
+     "id": "e30b0d2ebc0548c2c5972cd3cb833a1f8ce8fd3c",
+     "image": "00028.png",
+     "cosine": 0.279532253742218
+    },
+    {
+     "id": "c02e225a252deb353194cc91bbf88b3018afd2e9",
+     "image": "00029.png",
+     "cosine": 0.29791074991226196
+    },
+    {
+     "id": "c4c8a4c72ce0e64666e3b7a4446dde1b9b5975d1",
+     "image": "00030.png",
+     "cosine": 0.36866533756256104
+    },
+    {
+     "id": "c1042ca36fd89a0905eb92d6b39375d268b48774",
+     "image": "00031.png",
+     "cosine": 0.2841932773590088
+    },
+    {
+     "id": "8cab488c44657bbbd1ae19ddc5d9cdfae02f4188",
+     "image": "00032.png",
+     "cosine": 0.28407028317451477
+    },
+    {
+     "id": "2ca085729534cd3cc778309600ade09164bc04ba",
+     "image": "00033.png",
+     "cosine": 0.3717546761035919
+    },
+    {
+     "id": "9e8752f0af16c9b10a86d4c72758a7b21e97e342",
+     "image": "00034.png",
+     "cosine": 0.327562153339386
+    },
+    {
+     "id": "dd94f0c8f1ec8b47211e179781c85d2ad94981ec",
+     "image": "00035.png",
+     "cosine": 0.33660978078842163
+    },
+    {
+     "id": "22f1cd1df837abd37d4943ca849813131e441423",
+     "image": "00036.png",
+     "cosine": 0.3153507113456726
+    },
+    {
+     "id": "3eacb853abf5003a8348ffd131e5bb60314644b4",
+     "image": "00037.png",
+     "cosine": 0.284892201423645
+    },
+    {
+     "id": "576e53c2cf65124ca47bd0f9df68acac9919a7fb",
+     "image": "00038.png",
+     "cosine": 0.36634692549705505
+    },
+    {
+     "id": "b4bf14c9bcfc755a91be84415e13f314493c55c2",
+     "image": "00039.png",
+     "cosine": 0.3892129957675934
+    },
+    {
+     "id": "4a7fbbfc05bf8ef0df11d84550ed07bfdd122f02",
+     "image": "00040.png",
+     "cosine": 0.3326382637023926
+    },
+    {
+     "id": "6028a889f253105452e20fc254429a6528e99a4a",
+     "image": "00041.png",
+     "cosine": 0.29340508580207825
+    },
+    {
+     "id": "03cb321aa9c8aeecf650af3b48d5d12788b00951",
+     "image": "00042.png",
+     "cosine": 0.3267618417739868
+    },
+    {
+     "id": "97e7bcae683df7efd187bf0b0d50820bfdb06100",
+     "image": "00043.png",
+     "cosine": 0.3178151845932007
+    },
+    {
+     "id": "416295826a1266d00312f202616b6f5fc5f73d87",
+     "image": "00044.png",
+     "cosine": 0.3060152530670166
+    },
+    {
+     "id": "8c8836f26a46ff1471b22219f099c06986915902",
+     "image": "00045.png",
+     "cosine": 0.32583025097846985
+    },
+    {
+     "id": "336658175f6434a2ec19d391d6c1da1f940140d6",
+     "image": "00046.png",
+     "cosine": 0.2887257933616638
+    },
+    {
+     "id": "f2ea9eaefff5709a3e3050f7e716c363324074a7",
+     "image": "00047.png",
+     "cosine": 0.29865771532058716
+    },
+    {
+     "id": "c45d90ded5446262577601ec8ee9d234ce2a5be9",
+     "image": "00048.png",
+     "cosine": 0.31536924839019775
+    },
+    {
+     "id": "075946a328bc6bde8ecf762cf288eab0368e5dc9",
+     "image": "00049.png",
+     "cosine": 0.3080746829509735
+    },
+    {
+     "id": "e8b2f0538ac1c9890b1bd93ad585e9fa7a0fcf70",
+     "image": "00050.png",
+     "cosine": 0.2880597710609436
+    },
+    {
+     "id": "f0b1ca457977c0b281720dfe3b5fab525af25cd1",
+     "image": "00051.png",
+     "cosine": 0.3198491334915161
+    },
+    {
+     "id": "ca615253b26caf12c5081298d70d40b2df65436f",
+     "image": "00052.png",
+     "cosine": 0.34940844774246216
+    },
+    {
+     "id": "7dfa7e29c6a30a6dbb3626e17c6495174c1ea2d9",
+     "image": "00053.png",
+     "cosine": 0.3113037049770355
+    },
+    {
+     "id": "0fc220e8f6bf1ba6c7cf6be72b58cacad87e249d",
+     "image": "00054.png",
+     "cosine": 0.29639726877212524
+    },
+    {
+     "id": "e8ce285acb4ab84dd33f9bae9bc4e375c1c408ea",
+     "image": "00055.png",
+     "cosine": 0.36272066831588745
+    },
+    {
+     "id": "a628fe8f4073877fba827278a46d13eaedecdc60",
+     "image": "00056.png",
+     "cosine": 0.3452482521533966
+    },
+    {
+     "id": "1a4eb96580489dbee758c5155ff4e6baa7827f58",
+     "image": "00057.png",
+     "cosine": 0.394234836101532
+    },
+    {
+     "id": "ece18845d7bb41745730a114b25eb788292caa29",
+     "image": "00058.png",
+     "cosine": 0.3314933776855469
+    },
+    {
+     "id": "eea10b4d76db43041cfda4612597732417f8a3fd",
+     "image": "00059.png",
+     "cosine": 0.3258729875087738
+    },
+    {
+     "id": "f0bd0c6e3bb9a00ab2b9c6ff2d0e40ba7303788d",
+     "image": "00060.png",
+     "cosine": 0.31944724917411804
+    },
+    {
+     "id": "6c7f40949f941b285e150e4abad175745e03fa03",
+     "image": "00061.png",
+     "cosine": 0.3409635126590729
+    },
+    {
+     "id": "fe50f4881e85e411ba83b354fe5f566483d91252",
+     "image": "00062.png",
+     "cosine": 0.40357863903045654
+    },
+    {
+     "id": "f701a1da9af63b533e4fa356afe6dc07fc8f8236",
+     "image": "00063.png",
+     "cosine": 0.26712438464164734
+    },
+    {
+     "id": "b0364a7315ee06da71ad4d0a77aebad0cbba851e",
+     "image": "00064.png",
+     "cosine": 0.4018760919570923
+    },
+    {
+     "id": "a95e39e1a369316daf1f21ffb88e1cce95834e08",
+     "image": "00065.png",
+     "cosine": 0.31830787658691406
+    },
+    {
+     "id": "d530211f2c591edb40ef8308f6f7d0be6ca8af25",
+     "image": "00066.png",
+     "cosine": 0.26588428020477295
+    },
+    {
+     "id": "4ed08889d7e367d71e7baccd2f03c7c480d8bb9e",
+     "image": "00067.png",
+     "cosine": 0.333817720413208
+    },
+    {
+     "id": "dcad6f0bfa612212b9a3f612cbb2e8165ef5c9aa",
+     "image": "00068.png",
+     "cosine": 0.28279221057891846
+    },
+    {
+     "id": "07e25ab4c0872036f0b92b35aae2df23cfb74910",
+     "image": "00069.png",
+     "cosine": 0.31239891052246094
+    },
+    {
+     "id": "608c8fc8b0718251e0cfe1204eb7ecb7e864a707",
+     "image": "00070.png",
+     "cosine": 0.3999979496002197
+    },
+    {
+     "id": "cd3fa404f3a2192b8e48c52569317beb83c97a3b",
+     "image": "00071.png",
+     "cosine": 0.32864826917648315
+    },
+    {
+     "id": "c0b95cfa21c0154672d3f01d175d8488313f79a1",
+     "image": "00072.png",
+     "cosine": 0.3338068425655365
+    },
+    {
+     "id": "793a3f63d8ce722ccecc33559ad210b6f586abda",
+     "image": "00073.png",
+     "cosine": 0.30305948853492737
+    },
+    {
+     "id": "9d929efd14307aa0e20c19ccead3dbac283ce492",
+     "image": "00074.png",
+     "cosine": 0.3861771821975708
+    },
+    {
+     "id": "503d602c5f4f9d5c8df6134d527ba8aa7f0825be",
+     "image": "00075.png",
+     "cosine": 0.2975156009197235
+    },
+    {
+     "id": "b1619ea2bb397a3d7eae65fd3bb56080bd653e7e",
+     "image": "00076.png",
+     "cosine": 0.3097476363182068
+    },
+    {
+     "id": "07d8f615e668ddc91ac6a8adc53cdbe27da320ce",
+     "image": "00077.png",
+     "cosine": 0.32540595531463623
+    },
+    {
+     "id": "81175baa37e90f5d4407a5a620a53982f2df295f",
+     "image": "00078.png",
+     "cosine": 0.33063066005706787
+    },
+    {
+     "id": "833c975829f7c69cbc8888a5faec7fddbc155dd6",
+     "image": "00079.png",
+     "cosine": 0.33590638637542725
+    },
+    {
+     "id": "2b2af4947d52874376ee13e0de0499d05bf7bfa1",
+     "image": "00080.png",
+     "cosine": 0.3022347390651703
+    },
+    {
+     "id": "4b3ffd21ad92972b0dbb662bc42e9fe48d1bcd7e",
+     "image": "00081.png",
+     "cosine": 0.36816543340682983
+    },
+    {
+     "id": "b1fcfb5c03a70b8508af09863097402d26ed8cb1",
+     "image": "00082.png",
+     "cosine": 0.35243701934814453
+    },
+    {
+     "id": "52333f6590dbb1ffacecc9ff00f4ba6bf51fc1c9",
+     "image": "00083.png",
+     "cosine": 0.3123641014099121
+    },
+    {
+     "id": "1b70063dc98591077d7e58879d13958b151105fd",
+     "image": "00084.png",
+     "cosine": 0.29867613315582275
+    },
+    {
+     "id": "e11905439059180fd5b6de9bd974633b00c48788",
+     "image": "00085.png",
+     "cosine": 0.2979860007762909
+    },
+    {
+     "id": "57d80f549f3711a1b158175d145388c7fc88e8f8",
+     "image": "00086.png",
+     "cosine": 0.34503239393234253
+    },
+    {
+     "id": "61a7e0c8aed7546659d65a0f35e958483a9e5e63",
+     "image": "00087.png",
+     "cosine": 0.28267353773117065
+    },
+    {
+     "id": "45e99b7ca9e7eca44dd9e991142b6f3e036a5880",
+     "image": "00088.png",
+     "cosine": 0.2999555468559265
+    },
+    {
+     "id": "1d4b9028fbb2a17855f67a0901c2626e36550f0b",
+     "image": "00089.png",
+     "cosine": 0.30333733558654785
+    },
+    {
+     "id": "b6e8e1dc24ec7d2861ca2fff00cd396fe6992221",
+     "image": "00090.png",
+     "cosine": 0.31690722703933716
+    },
+    {
+     "id": "71ee6ed4a1e12f472a1f6ba560f01cea19bc1da8",
+     "image": "00091.png",
+     "cosine": 0.3195952773094177
+    },
+    {
+     "id": "051dc6696405b24ed43e77070603dd4cd4073d65",
+     "image": "00092.png",
+     "cosine": 0.24883009493350983
+    },
+    {
+     "id": "79ae2f82e080179f0a52156d67b599df4b96330d",
+     "image": "00093.png",
+     "cosine": 0.3161180913448334
+    },
+    {
+     "id": "1ef932d13d9141b07f35bbf7377b1680cba379de",
+     "image": "00094.png",
+     "cosine": 0.31847167015075684
+    },
+    {
+     "id": "88e08d78556954c5d57d7d137a4a54b858197ad0",
+     "image": "00095.png",
+     "cosine": 0.31193673610687256
+    },
+    {
+     "id": "0ac9e9419c7124e90052e5c925250b8bc9a1402f",
+     "image": "00096.png",
+     "cosine": 0.3712231516838074
+    },
+    {
+     "id": "b7f8d1092d09d7db9acf8c28c0960982a14e9451",
+     "image": "00097.png",
+     "cosine": 0.36752527952194214
+    },
+    {
+     "id": "179ec470694fb1d918920479224df5249ea8bff6",
+     "image": "00098.png",
+     "cosine": 0.3424132168292999
+    },
+    {
+     "id": "2b660817c9d4338fe91d6e0f51920636597db244",
+     "image": "00099.png",
+     "cosine": 0.3161916732788086
+    }
+   ],
+   "mean_clip_cosine": 0.3242690868675709,
+   "generation_fid": 178.35363509000507
+  },
+  "text_encoder": {
+   "storage_mib": null
+  }
+ },
+ "rows": [
+  {
+   "id": "afe58326bf18248f48468f556992e1727a28b58b",
+   "category": "animals",
+   "text_encoding_seconds": 0.27691829204559326,
+   "generation_seconds": 12.338920916896313,
+   "end_to_end_seconds": 12.615839208941907,
+   "finite": true,
+   "peak_driver_gib": 7.9043426513671875,
+   "swap_used_mib": 4044.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "ac0e8069d35028ad45bc4d76bfe5faf5da9dff9e",
+   "category": "art",
+   "text_encoding_seconds": 0.2761560417711735,
+   "generation_seconds": 12.465698291081935,
+   "end_to_end_seconds": 12.741854332853109,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 4036.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "81d1e10bf49dce6574ed07eb0e7977b9c547e1f6",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27583849988877773,
+   "generation_seconds": 12.43451974960044,
+   "end_to_end_seconds": 12.710358249489218,
+   "finite": true,
+   "peak_driver_gib": 7.2791595458984375,
+   "swap_used_mib": 3980.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "171210e9ae4069db7da9d364816e2f6814392daf",
+   "category": "food",
+   "text_encoding_seconds": 0.27574087493121624,
+   "generation_seconds": 12.437296791002154,
+   "end_to_end_seconds": 12.71303766593337,
+   "finite": true,
+   "peak_driver_gib": 7.9354095458984375,
+   "swap_used_mib": 3980.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "371d0b9e05e502292a7b9fd967a1c60d6c96f5b8",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2774425419047475,
+   "generation_seconds": 12.48217700002715,
+   "end_to_end_seconds": 12.759619541931897,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3948.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "f924275659c0956f67ceb565a4f34d8b19bf708a",
+   "category": "landscape",
+   "text_encoding_seconds": 0.2766522499732673,
+   "generation_seconds": 12.494640708900988,
+   "end_to_end_seconds": 12.771292958874255,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3852.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "685b88063d70e0157be04dd6a5469c6908736b22",
+   "category": "logo",
+   "text_encoding_seconds": 0.27553895814344287,
+   "generation_seconds": 12.488989249803126,
+   "end_to_end_seconds": 12.764528207946569,
+   "finite": true,
+   "peak_driver_gib": 6.9041595458984375,
+   "swap_used_mib": 3820.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "5913986e042fff1253c2457220a9da8999937a4b",
+   "category": "people",
+   "text_encoding_seconds": 0.27807825012132525,
+   "generation_seconds": 12.428182125091553,
+   "end_to_end_seconds": 12.706260375212878,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3812.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "a147e88359163205828b4475014c200ec3e6d47f",
+   "category": "plants",
+   "text_encoding_seconds": 0.27761983405798674,
+   "generation_seconds": 12.47718737507239,
+   "end_to_end_seconds": 12.754807209130377,
+   "finite": true,
+   "peak_driver_gib": 7.8729095458984375,
+   "swap_used_mib": 3804.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "6af39345d7c2e65f887c66f10d25a3e07a626bf0",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27513533271849155,
+   "generation_seconds": 12.463217500131577,
+   "end_to_end_seconds": 12.738352832850069,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3756.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "56e08277569e85f1f102ed661a9522ccd2908616",
+   "category": "animals",
+   "text_encoding_seconds": 0.2758498750627041,
+   "generation_seconds": 12.512504999991506,
+   "end_to_end_seconds": 12.78835487505421,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3756.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "e42c469cdd80cb3c750c05327df276d3a721b4ae",
+   "category": "art",
+   "text_encoding_seconds": 0.276207874994725,
+   "generation_seconds": 12.416831708047539,
+   "end_to_end_seconds": 12.693039583042264,
+   "finite": true,
+   "peak_driver_gib": 7.2791595458984375,
+   "swap_used_mib": 3740.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "59c7af714cf529cfc5aa35d06578a915a3c99afd",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27607595920562744,
+   "generation_seconds": 12.429971749894321,
+   "end_to_end_seconds": 12.706047709099948,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3732.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b61344ff8035e4f8e5e0ac7aada2f3756e8b4153",
+   "category": "food",
+   "text_encoding_seconds": 0.27601470798254013,
+   "generation_seconds": 12.499916334170848,
+   "end_to_end_seconds": 12.775931042153388,
+   "finite": true,
+   "peak_driver_gib": 7.9041595458984375,
+   "swap_used_mib": 3716.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "89113d1f449cf229c7d34ebb2efc69b5abb0a8c4",
+   "category": "indoor",
+   "text_encoding_seconds": 0.27596000023186207,
+   "generation_seconds": 12.466609208844602,
+   "end_to_end_seconds": 12.742569209076464,
+   "finite": true,
+   "peak_driver_gib": 7.2791595458984375,
+   "swap_used_mib": 3716.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "cb7f96081637d7f1533a3bd5c6dc7823b486996e",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27530062524601817,
+   "generation_seconds": 12.431645290926099,
+   "end_to_end_seconds": 12.706945916172117,
+   "finite": true,
+   "peak_driver_gib": 7.2791595458984375,
+   "swap_used_mib": 3716.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "235eae72079aa7e6c6a2cdbb7bb380370d7348be",
+   "category": "logo",
+   "text_encoding_seconds": 0.2765599158592522,
+   "generation_seconds": 12.432826959062368,
+   "end_to_end_seconds": 12.70938687492162,
+   "finite": true,
+   "peak_driver_gib": 6.9041595458984375,
+   "swap_used_mib": 3716.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "511945d9469bff2f5692cbbab68fd14f5a5f501c",
+   "category": "people",
+   "text_encoding_seconds": 0.2764081247150898,
+   "generation_seconds": 12.436126208864152,
+   "end_to_end_seconds": 12.712534333579242,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3708.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "359f60a02b4f3b7e8c0cc7ff2ddd06065f95b53f",
+   "category": "plants",
+   "text_encoding_seconds": 0.2756052501499653,
+   "generation_seconds": 12.441159082576632,
+   "end_to_end_seconds": 12.716764332726598,
+   "finite": true,
+   "peak_driver_gib": 7.9432220458984375,
+   "swap_used_mib": 3708.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "cc556da4df1a35258dc0734c77c71a189201d746",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.2762194578535855,
+   "generation_seconds": 12.482321999967098,
+   "end_to_end_seconds": 12.758541457820684,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3708.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "d738cc1eb47a1c0401681a3d5ebbd95a991bd415",
+   "category": "animals",
+   "text_encoding_seconds": 0.27535754069685936,
+   "generation_seconds": 12.490940417163074,
+   "end_to_end_seconds": 12.766297957859933,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "1635adda084ce39a3466530446b834eb998fef87",
+   "category": "art",
+   "text_encoding_seconds": 0.2758279158733785,
+   "generation_seconds": 12.433259416837245,
+   "end_to_end_seconds": 12.709087332710624,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "8bce0c4f6c7b0b5dd1443b2afd9d6cd78b288dd0",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27542187506332994,
+   "generation_seconds": 12.462131708860397,
+   "end_to_end_seconds": 12.737553583923727,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "94d602b4354058f6ba2df755814f4374787f12b1",
+   "category": "food",
+   "text_encoding_seconds": 0.27586883399635553,
+   "generation_seconds": 12.434224667027593,
+   "end_to_end_seconds": 12.710093501023948,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "01d8648a15680a8acf8daba437f6b5934def65ec",
+   "category": "indoor",
+   "text_encoding_seconds": 0.27699691615998745,
+   "generation_seconds": 12.455594041850418,
+   "end_to_end_seconds": 12.732590958010405,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "85d1567c8bf2772a99100a0a46706a1169df6ae0",
+   "category": "landscape",
+   "text_encoding_seconds": 0.2750409999862313,
+   "generation_seconds": 12.446269874926656,
+   "end_to_end_seconds": 12.721310874912888,
+   "finite": true,
+   "peak_driver_gib": 7.8807220458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "6d355a3f07d663ba51489854dc76ae6a1d5ac21d",
+   "category": "logo",
+   "text_encoding_seconds": 0.2755319159477949,
+   "generation_seconds": 12.457073540892452,
+   "end_to_end_seconds": 12.732605456840247,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "6ea48c4c176518d06d7b0a3f24a50ca0cbaae8cb",
+   "category": "people",
+   "text_encoding_seconds": 0.674664540681988,
+   "generation_seconds": 12.428013707976788,
+   "end_to_end_seconds": 13.102678248658776,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "e30b0d2ebc0548c2c5972cd3cb833a1f8ce8fd3c",
+   "category": "plants",
+   "text_encoding_seconds": 0.2752187089063227,
+   "generation_seconds": 12.439937625080347,
+   "end_to_end_seconds": 12.71515633398667,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "c02e225a252deb353194cc91bbf88b3018afd2e9",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27584900008514524,
+   "generation_seconds": 12.418662250041962,
+   "end_to_end_seconds": 12.694511250127107,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "c4c8a4c72ce0e64666e3b7a4446dde1b9b5975d1",
+   "category": "animals",
+   "text_encoding_seconds": 0.2751819589175284,
+   "generation_seconds": 12.442351915873587,
+   "end_to_end_seconds": 12.717533874791116,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3684.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "c1042ca36fd89a0905eb92d6b39375d268b48774",
+   "category": "art",
+   "text_encoding_seconds": 0.27531641721725464,
+   "generation_seconds": 12.42913445783779,
+   "end_to_end_seconds": 12.704450875055045,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3668.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "8cab488c44657bbbd1ae19ddc5d9cdfae02f4188",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27676825039088726,
+   "generation_seconds": 12.425463499967009,
+   "end_to_end_seconds": 12.702231750357896,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3668.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "2ca085729534cd3cc778309600ade09164bc04ba",
+   "category": "food",
+   "text_encoding_seconds": 0.27504787500947714,
+   "generation_seconds": 12.419328125193715,
+   "end_to_end_seconds": 12.694376000203192,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3668.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "9e8752f0af16c9b10a86d4c72758a7b21e97e342",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2751929168589413,
+   "generation_seconds": 12.457025125157088,
+   "end_to_end_seconds": 12.73221804201603,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3668.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "dd94f0c8f1ec8b47211e179781c85d2ad94981ec",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27639941591769457,
+   "generation_seconds": 12.418540665879846,
+   "end_to_end_seconds": 12.69494008179754,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3652.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "22f1cd1df837abd37d4943ca849813131e441423",
+   "category": "logo",
+   "text_encoding_seconds": 0.276653750333935,
+   "generation_seconds": 12.422921875026077,
+   "end_to_end_seconds": 12.699575625360012,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3652.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "3eacb853abf5003a8348ffd131e5bb60314644b4",
+   "category": "people",
+   "text_encoding_seconds": 0.2756411670707166,
+   "generation_seconds": 12.44342229096219,
+   "end_to_end_seconds": 12.719063458032906,
+   "finite": true,
+   "peak_driver_gib": 7.3182220458984375,
+   "swap_used_mib": 3652.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "576e53c2cf65124ca47bd0f9df68acac9919a7fb",
+   "category": "plants",
+   "text_encoding_seconds": 0.2754056672565639,
+   "generation_seconds": 12.421975167002529,
+   "end_to_end_seconds": 12.697380834259093,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3652.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b4bf14c9bcfc755a91be84415e13f314493c55c2",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27535266568884254,
+   "generation_seconds": 12.452666833996773,
+   "end_to_end_seconds": 12.728019499685615,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3652.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "4a7fbbfc05bf8ef0df11d84550ed07bfdd122f02",
+   "category": "animals",
+   "text_encoding_seconds": 0.27608808409422636,
+   "generation_seconds": 12.4368982501328,
+   "end_to_end_seconds": 12.712986334227026,
+   "finite": true,
+   "peak_driver_gib": 7.9432220458984375,
+   "swap_used_mib": 3644.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "6028a889f253105452e20fc254429a6528e99a4a",
+   "category": "art",
+   "text_encoding_seconds": 0.2754662921652198,
+   "generation_seconds": 12.441543499939144,
+   "end_to_end_seconds": 12.717009792104363,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "03cb321aa9c8aeecf650af3b48d5d12788b00951",
+   "category": "fashion",
+   "text_encoding_seconds": 0.2728777080774307,
+   "generation_seconds": 12.433984125033021,
+   "end_to_end_seconds": 12.706861833110452,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "97e7bcae683df7efd187bf0b0d50820bfdb06100",
+   "category": "food",
+   "text_encoding_seconds": 0.276036708150059,
+   "generation_seconds": 12.420568999834359,
+   "end_to_end_seconds": 12.696605707984418,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "416295826a1266d00312f202616b6f5fc5f73d87",
+   "category": "indoor",
+   "text_encoding_seconds": 0.27529854187741876,
+   "generation_seconds": 12.43165870802477,
+   "end_to_end_seconds": 12.706957249902189,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "8c8836f26a46ff1471b22219f099c06986915902",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27521049976348877,
+   "generation_seconds": 12.419602165929973,
+   "end_to_end_seconds": 12.694812665693462,
+   "finite": true,
+   "peak_driver_gib": 6.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "336658175f6434a2ec19d391d6c1da1f940140d6",
+   "category": "logo",
+   "text_encoding_seconds": 0.27595012495294213,
+   "generation_seconds": 12.433610749896616,
+   "end_to_end_seconds": 12.709560874849558,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "f2ea9eaefff5709a3e3050f7e716c363324074a7",
+   "category": "people",
+   "text_encoding_seconds": 0.2761883749626577,
+   "generation_seconds": 12.458842999767512,
+   "end_to_end_seconds": 12.73503137473017,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "c45d90ded5446262577601ec8ee9d234ce2a5be9",
+   "category": "plants",
+   "text_encoding_seconds": 0.2758755418471992,
+   "generation_seconds": 12.43470137519762,
+   "end_to_end_seconds": 12.710576917044818,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "075946a328bc6bde8ecf762cf288eab0368e5dc9",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27536850003525615,
+   "generation_seconds": 12.427619791124016,
+   "end_to_end_seconds": 12.702988291159272,
+   "finite": true,
+   "peak_driver_gib": 7.2869720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "e8b2f0538ac1c9890b1bd93ad585e9fa7a0fcf70",
+   "category": "animals",
+   "text_encoding_seconds": 0.2776644160039723,
+   "generation_seconds": 12.421987708192319,
+   "end_to_end_seconds": 12.699652124196291,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3636.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "f0b1ca457977c0b281720dfe3b5fab525af25cd1",
+   "category": "art",
+   "text_encoding_seconds": 0.2751449588686228,
+   "generation_seconds": 12.452895041089505,
+   "end_to_end_seconds": 12.728039999958128,
+   "finite": true,
+   "peak_driver_gib": 7.9119720458984375,
+   "swap_used_mib": 3604.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "ca615253b26caf12c5081298d70d40b2df65436f",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27498091710731387,
+   "generation_seconds": 12.480380750261247,
+   "end_to_end_seconds": 12.755361667368561,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3580.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "7dfa7e29c6a30a6dbb3626e17c6495174c1ea2d9",
+   "category": "food",
+   "text_encoding_seconds": 0.2762976251542568,
+   "generation_seconds": 12.443938416894525,
+   "end_to_end_seconds": 12.720236042048782,
+   "finite": true,
+   "peak_driver_gib": 7.2947845458984375,
+   "swap_used_mib": 3564.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "0fc220e8f6bf1ba6c7cf6be72b58cacad87e249d",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2765132081694901,
+   "generation_seconds": 12.419336624909192,
+   "end_to_end_seconds": 12.695849833078682,
+   "finite": true,
+   "peak_driver_gib": 7.2947845458984375,
+   "swap_used_mib": 3532.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "e8ce285acb4ab84dd33f9bae9bc4e375c1c408ea",
+   "category": "landscape",
+   "text_encoding_seconds": 0.2754997918382287,
+   "generation_seconds": 12.420252624899149,
+   "end_to_end_seconds": 12.695752416737378,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3524.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "a628fe8f4073877fba827278a46d13eaedecdc60",
+   "category": "logo",
+   "text_encoding_seconds": 0.27542862482368946,
+   "generation_seconds": 12.493606666568667,
+   "end_to_end_seconds": 12.769035291392356,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3524.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "1a4eb96580489dbee758c5155ff4e6baa7827f58",
+   "category": "people",
+   "text_encoding_seconds": 0.2755763754248619,
+   "generation_seconds": 12.456542999949306,
+   "end_to_end_seconds": 12.732119375374168,
+   "finite": true,
+   "peak_driver_gib": 7.8885345458984375,
+   "swap_used_mib": 3524.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "ece18845d7bb41745730a114b25eb788292caa29",
+   "category": "plants",
+   "text_encoding_seconds": 0.27591450000181794,
+   "generation_seconds": 12.426889165770262,
+   "end_to_end_seconds": 12.70280366577208,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3524.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "eea10b4d76db43041cfda4612597732417f8a3fd",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.2751350421458483,
+   "generation_seconds": 12.444947000127286,
+   "end_to_end_seconds": 12.720082042273134,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3516.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "f0bd0c6e3bb9a00ab2b9c6ff2d0e40ba7303788d",
+   "category": "animals",
+   "text_encoding_seconds": 0.27445891685783863,
+   "generation_seconds": 12.425407583359629,
+   "end_to_end_seconds": 12.699866500217468,
+   "finite": true,
+   "peak_driver_gib": 7.9510345458984375,
+   "swap_used_mib": 3516.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "6c7f40949f941b285e150e4abad175745e03fa03",
+   "category": "art",
+   "text_encoding_seconds": 0.2779438332654536,
+   "generation_seconds": 12.521177500020713,
+   "end_to_end_seconds": 12.799121333286166,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "fe50f4881e85e411ba83b354fe5f566483d91252",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27495729085057974,
+   "generation_seconds": 12.421165042091161,
+   "end_to_end_seconds": 12.69612233294174,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "f701a1da9af63b533e4fa356afe6dc07fc8f8236",
+   "category": "food",
+   "text_encoding_seconds": 0.271011333912611,
+   "generation_seconds": 12.450019875075668,
+   "end_to_end_seconds": 12.721031208988279,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b0364a7315ee06da71ad4d0a77aebad0cbba851e",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2756362920626998,
+   "generation_seconds": 12.429036208894104,
+   "end_to_end_seconds": 12.704672500956804,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "a95e39e1a369316daf1f21ffb88e1cce95834e08",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27560750022530556,
+   "generation_seconds": 12.478755666408688,
+   "end_to_end_seconds": 12.754363166633993,
+   "finite": true,
+   "peak_driver_gib": 7.2947845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "d530211f2c591edb40ef8308f6f7d0be6ca8af25",
+   "category": "logo",
+   "text_encoding_seconds": 0.2749954159371555,
+   "generation_seconds": 12.42651925003156,
+   "end_to_end_seconds": 12.701514665968716,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3500.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "4ed08889d7e367d71e7baccd2f03c7c480d8bb9e",
+   "category": "people",
+   "text_encoding_seconds": 0.2749450830742717,
+   "generation_seconds": 12.444535958580673,
+   "end_to_end_seconds": 12.719481041654944,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "dcad6f0bfa612212b9a3f612cbb2e8165ef5c9aa",
+   "category": "plants",
+   "text_encoding_seconds": 0.2755029583349824,
+   "generation_seconds": 12.493283084128052,
+   "end_to_end_seconds": 12.768786042463034,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "07e25ab4c0872036f0b92b35aae2df23cfb74910",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27801191667094827,
+   "generation_seconds": 12.477032290771604,
+   "end_to_end_seconds": 12.755044207442552,
+   "finite": true,
+   "peak_driver_gib": 7.3260345458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "608c8fc8b0718251e0cfe1204eb7ecb7e864a707",
+   "category": "animals",
+   "text_encoding_seconds": 0.27536508394405246,
+   "generation_seconds": 12.429833291098475,
+   "end_to_end_seconds": 12.705198375042528,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "cd3fa404f3a2192b8e48c52569317beb83c97a3b",
+   "category": "art",
+   "text_encoding_seconds": 0.2746212501078844,
+   "generation_seconds": 12.45977587485686,
+   "end_to_end_seconds": 12.734397124964744,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "c0b95cfa21c0154672d3f01d175d8488313f79a1",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27670441707596183,
+   "generation_seconds": 12.468764333054423,
+   "end_to_end_seconds": 12.745468750130385,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "793a3f63d8ce722ccecc33559ad210b6f586abda",
+   "category": "food",
+   "text_encoding_seconds": 0.2771876249462366,
+   "generation_seconds": 12.451451292261481,
+   "end_to_end_seconds": 12.728638917207718,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "9d929efd14307aa0e20c19ccead3dbac283ce492",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2752412920817733,
+   "generation_seconds": 12.418225917033851,
+   "end_to_end_seconds": 12.693467209115624,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "503d602c5f4f9d5c8df6134d527ba8aa7f0825be",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27585445810109377,
+   "generation_seconds": 12.443280333187431,
+   "end_to_end_seconds": 12.719134791288525,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b1619ea2bb397a3d7eae65fd3bb56080bd653e7e",
+   "category": "logo",
+   "text_encoding_seconds": 0.2762710000388324,
+   "generation_seconds": 12.443291042000055,
+   "end_to_end_seconds": 12.719562042038888,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "07d8f615e668ddc91ac6a8adc53cdbe27da320ce",
+   "category": "people",
+   "text_encoding_seconds": 0.27616179175674915,
+   "generation_seconds": 12.443245667032897,
+   "end_to_end_seconds": 12.719407458789647,
+   "finite": true,
+   "peak_driver_gib": 7.2947845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "81175baa37e90f5d4407a5a620a53982f2df295f",
+   "category": "plants",
+   "text_encoding_seconds": 0.2761125830002129,
+   "generation_seconds": 12.421586874872446,
+   "end_to_end_seconds": 12.697699457872659,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "833c975829f7c69cbc8888a5faec7fddbc155dd6",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27592583280056715,
+   "generation_seconds": 12.44815200008452,
+   "end_to_end_seconds": 12.724077832885087,
+   "finite": true,
+   "peak_driver_gib": 7.8885345458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "2b2af4947d52874376ee13e0de0499d05bf7bfa1",
+   "category": "animals",
+   "text_encoding_seconds": 0.2750828331336379,
+   "generation_seconds": 12.45747816702351,
+   "end_to_end_seconds": 12.732561000157148,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "4b3ffd21ad92972b0dbb662bc42e9fe48d1bcd7e",
+   "category": "art",
+   "text_encoding_seconds": 0.27509620832279325,
+   "generation_seconds": 12.43420095788315,
+   "end_to_end_seconds": 12.709297166205943,
+   "finite": true,
+   "peak_driver_gib": 6.8885345458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b1fcfb5c03a70b8508af09863097402d26ed8cb1",
+   "category": "fashion",
+   "text_encoding_seconds": 0.2754425420425832,
+   "generation_seconds": 12.422736625187099,
+   "end_to_end_seconds": 12.698179167229682,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "52333f6590dbb1ffacecc9ff00f4ba6bf51fc1c9",
+   "category": "food",
+   "text_encoding_seconds": 0.27705379109829664,
+   "generation_seconds": 12.470400041900575,
+   "end_to_end_seconds": 12.747453832998872,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "1b70063dc98591077d7e58879d13958b151105fd",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2771290000528097,
+   "generation_seconds": 12.449900249950588,
+   "end_to_end_seconds": 12.727029250003397,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "e11905439059180fd5b6de9bd974633b00c48788",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27607095800340176,
+   "generation_seconds": 12.417132291942835,
+   "end_to_end_seconds": 12.693203249946237,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "57d80f549f3711a1b158175d145388c7fc88e8f8",
+   "category": "logo",
+   "text_encoding_seconds": 0.27498495811596513,
+   "generation_seconds": 12.425414375029504,
+   "end_to_end_seconds": 12.70039933314547,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3468.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "61a7e0c8aed7546659d65a0f35e958483a9e5e63",
+   "category": "people",
+   "text_encoding_seconds": 0.27753504179418087,
+   "generation_seconds": 12.467465499881655,
+   "end_to_end_seconds": 12.745000541675836,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "45e99b7ca9e7eca44dd9e991142b6f3e036a5880",
+   "category": "plants",
+   "text_encoding_seconds": 0.27619587536901236,
+   "generation_seconds": 12.44890479138121,
+   "end_to_end_seconds": 12.725100666750222,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "1d4b9028fbb2a17855f67a0901c2626e36550f0b",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.27583154244348407,
+   "generation_seconds": 12.44133804179728,
+   "end_to_end_seconds": 12.717169584240764,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "b6e8e1dc24ec7d2861ca2fff00cd396fe6992221",
+   "category": "animals",
+   "text_encoding_seconds": 0.2768468325957656,
+   "generation_seconds": 12.442240541335195,
+   "end_to_end_seconds": 12.719087373930961,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "71ee6ed4a1e12f472a1f6ba560f01cea19bc1da8",
+   "category": "art",
+   "text_encoding_seconds": 0.2754526250064373,
+   "generation_seconds": 12.45723433373496,
+   "end_to_end_seconds": 12.732686958741397,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2237.625
+  },
+  {
+   "id": "051dc6696405b24ed43e77070603dd4cd4073d65",
+   "category": "fashion",
+   "text_encoding_seconds": 0.27620512479916215,
+   "generation_seconds": 12.548487791325897,
+   "end_to_end_seconds": 12.82469291612506,
+   "finite": true,
+   "peak_driver_gib": 6.9510345458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "79ae2f82e080179f0a52156d67b599df4b96330d",
+   "category": "food",
+   "text_encoding_seconds": 0.27543654199689627,
+   "generation_seconds": 12.42532004090026,
+   "end_to_end_seconds": 12.700756582897156,
+   "finite": true,
+   "peak_driver_gib": 7.8885345458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "1ef932d13d9141b07f35bbf7377b1680cba379de",
+   "category": "indoor",
+   "text_encoding_seconds": 0.2756287092342973,
+   "generation_seconds": 12.498029167298228,
+   "end_to_end_seconds": 12.773657876532525,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "88e08d78556954c5d57d7d137a4a54b858197ad0",
+   "category": "landscape",
+   "text_encoding_seconds": 0.27562737511470914,
+   "generation_seconds": 12.453907459042966,
+   "end_to_end_seconds": 12.729534834157676,
+   "finite": true,
+   "peak_driver_gib": 7.9510345458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "0ac9e9419c7124e90052e5c925250b8bc9a1402f",
+   "category": "logo",
+   "text_encoding_seconds": 0.27611895790323615,
+   "generation_seconds": 12.475583457853645,
+   "end_to_end_seconds": 12.751702415756881,
+   "finite": true,
+   "peak_driver_gib": 6.9197845458984375,
+   "swap_used_mib": 3460.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "b7f8d1092d09d7db9acf8c28c0960982a14e9451",
+   "category": "people",
+   "text_encoding_seconds": 0.27567333402112126,
+   "generation_seconds": 12.435599458869547,
+   "end_to_end_seconds": 12.711272792890668,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3452.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "179ec470694fb1d918920479224df5249ea8bff6",
+   "category": "plants",
+   "text_encoding_seconds": 0.27608287474140525,
+   "generation_seconds": 12.49736150028184,
+   "end_to_end_seconds": 12.773444375023246,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3452.69,
+   "driver_mib_after_clear": 2245.625
+  },
+  {
+   "id": "2b660817c9d4338fe91d6e0f51920636597db244",
+   "category": "vehicles",
+   "text_encoding_seconds": 0.2760037500411272,
+   "generation_seconds": 12.453710834030062,
+   "end_to_end_seconds": 12.72971458407119,
+   "finite": true,
+   "peak_driver_gib": 7.9197845458984375,
+   "swap_used_mib": 3452.69,
+   "driver_mib_after_clear": 2245.625
+  }
+ ]
+}

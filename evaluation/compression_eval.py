@@ -39,6 +39,8 @@ from PIL import Image
 from evaluation.quality import prepare_references, save_quality_image, score_images
 from evaluation.runner import (image_to_uint8, load_models, mps_memory, resolve_device,
                                sampled_driver_memory, set_seed, synchronize)
+from hart.compression.attention_window import install as install_attention_window
+from hart.compression.guidance import install as install_guidance_truncation
 from hart.compression import compress_model, load_calibration, parse_recipe, recipe_needs_calibration
 from hart.utils import encode_prompts, llm_system_prompt
 
@@ -73,8 +75,9 @@ def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: 
 
 
 @torch.inference_mode()
-def generate_from_context(model, encoded, seed: int, device, dtype, cfg: float):
+def generate_from_context(model, encoded, seed: int, device, dtype, cfg: float, stage_timer=None):
     """Same image path as evaluation.runner.generate (seeded identically)."""
+    extra = {"stage_timer": stage_timer} if stage_timer is not None else {}
     mask, position_ids, context = encoded
     set_seed(seed)
     with torch.autocast(device_type=device.type, enabled=dtype == torch.float16, dtype=torch.float16):
@@ -82,7 +85,7 @@ def generate_from_context(model, encoded, seed: int, device, dtype, cfg: float):
         started = perf_counter()
         images = model.autoregressive_infer_cfg(
             B=context.size(0), label_B=context, cfg=cfg, g_seed=seed, more_smooth=False,
-            context_position_ids=position_ids, context_mask=mask)
+            context_position_ids=position_ids, context_mask=mask, **extra)
         synchronize(device)
     return images, perf_counter() - started
 
@@ -102,6 +105,38 @@ def main() -> int:
     parser.add_argument("--max-token-length", type=int, default=300)
     parser.add_argument("--release-final-kv", action=argparse.BooleanOptionalAction, default=True,
                         help="free each layer's attention cache after its last use [on]")
+    parser.add_argument("--empty-cache-between-images", action=argparse.BooleanOptionalAction, default=True,
+                        help="gc.collect() + torch.mps.empty_cache() after every image, so cached "
+                             "allocator blocks do not accumulate into swap over long runs [on]")
+    parser.add_argument("--cfg-truncate-last", type=int, default=0, metavar="K",
+                        help="run only the conditional half of the CFG batch at the last K scales "
+                             "(no guidance there; hart.compression.guidance) [0 = off]")
+    parser.add_argument("--cfg-truncate-head", action="store_true",
+                        help="with --cfg-truncate-last >= 1, also run the residual diffusion head on the "
+                             "conditional half only (cfg = 1)")
+    parser.add_argument("--text-quant", default="", metavar="SPEC",
+                        help="quantize the Qwen text encoder, e.g. 'w=4,g=128,awq=1,clip=1,emb=0' "
+                             "(hart.compression.text_encoder) [off]")
+    parser.add_argument("--text-calibration", type=Path, default=Path("evaluation/prompts/calib20.jsonl"))
+    parser.add_argument("--diffusion-steps", type=int, default=0, metavar="N",
+                        help="residual diffusion head sampling steps (model default 8) [0 = default]")
+    parser.add_argument("--skip-blocks", default="", metavar="I,J",
+                        help="skip these transformer blocks (hart.compression.depth) [off]")
+    parser.add_argument("--skip-from-pn", type=int, default=0,
+                        help="skip them only at scales with patch size >= this (0 = all scales)")
+    parser.add_argument("--mps-experiment", default="baseline",
+                        help="opt-in Metal fusions from the Mac inference branch (sample_mps.configure_mps_model), "
+                             "e.g. fused-rope; 'cache'/'both' are incompatible with the hooks here [baseline]")
+    parser.add_argument("--fused-rmsnorm", action="store_true", help="Mac branch fused RMSNorm tail")
+    parser.add_argument("--seed-offset", type=int, default=0,
+                        help="add this to every manifest seed (to measure sampling noise) [0]")
+    parser.add_argument("--kv-bits", type=int, default=0,
+                        help="simulate an N-bit KV cache, per token and head (hart.compression.kv_quant) [0 = off]")
+    parser.add_argument("--attn-window", type=int, default=0, metavar="W",
+                        help="from --attn-window-min-pn on, attend only to text, sink scales and the previous "
+                             "W scales (hart.compression.attention_window) [0 = off]")
+    parser.add_argument("--attn-window-min-pn", type=int, default=36)
+    parser.add_argument("--attn-sink-scales", type=int, default=0)
     parser.add_argument("--keep-text-encoder", action="store_true",
                         help="keep Qwen resident instead of pre-encoding prompts and freeing it")
     parser.add_argument("--clip", action="store_true", help="score mean CLIP image/prompt cosine on CPU")
@@ -140,6 +175,21 @@ def main() -> int:
 
         model, text_model, tokenizer = load_models(args.model_path, args.text_model_path, device, dtype, False)
         model.release_final_kv = args.release_final_kv
+        if args.mps_experiment != "baseline" or args.fused_rmsnorm:
+            from sample_mps import configure_mps_model
+            configure_mps_model(model, dtype, args.mps_experiment, fused_rmsnorm=args.fused_rmsnorm,
+                                release_final_kv=args.release_final_kv)
+
+        text_report = {"storage_mib": None}
+        if args.text_quant:
+            from hart.compression.text_encoder import parse_text_spec, quantize_text_encoder_
+            calib_prompts = [json.loads(l)["prompt"] for l in args.text_calibration.read_text().splitlines() if l.strip()]
+            text_report = quantize_text_encoder_(
+                text_model, parse_text_spec(args.text_quant),
+                lambda p: encode(text_model, tokenizer, p, device, dtype, args.max_token_length), calib_prompts)
+            gc.collect()
+            torch.mps.empty_cache()
+            print(f"text encoder: {text_report}", flush=True)
 
         encoded: dict[str, tuple] = {}
         if not args.keep_text_encoder:
@@ -151,6 +201,16 @@ def main() -> int:
             torch.mps.empty_cache()
 
         report = compress_model(model, recipe, calibration)
+        if args.diffusion_steps:
+            from hart.modules.diffusion import create_diffusion
+            model.diffloss.gen_diffusion = create_diffusion(timestep_respacing=str(args.diffusion_steps),
+                                                            noise_schedule="cosine")
+        guidance = install_guidance_truncation(model, args.cfg_truncate_last, args.cfg_truncate_head)
+        from hart.compression.depth import install as install_block_skip
+        from hart.compression.kv_quant import install as install_kv_quant
+        kv_quant = install_kv_quant(model, args.kv_bits)
+        skipper = install_block_skip(model, args.skip_blocks, args.skip_from_pn)
+        window = install_attention_window(model, args.attn_window, args.attn_window_min_pn, args.attn_sink_scales)
         gc.collect()
         torch.mps.empty_cache()
 
@@ -159,7 +219,7 @@ def main() -> int:
                 context, text_seconds = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length)
             else:
                 context, text_seconds = encoded[record["id"]]
-            image, generation_seconds = generate_from_context(model, context, int(record["seed"]), device, dtype, args.cfg)
+            image, generation_seconds = generate_from_context(model, context, int(record["seed"]) + args.seed_offset, device, dtype, args.cfg)
             return image, {"text_encoding_seconds": text_seconds, "generation_seconds": generation_seconds,
                            "end_to_end_seconds": text_seconds + generation_seconds}
 
@@ -183,6 +243,10 @@ def main() -> int:
                 row["psnr_vs_dense"] = psnr(pixels, ref)
                 row["identical_to_dense"] = bool(np.array_equal(pixels, ref))
             rows.append(row)
+            if args.empty_cache_between_images:
+                gc.collect()
+                torch.mps.empty_cache()
+                row["driver_mib_after_clear"] = (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20
             print(f"  {record['id'][:10]} {timings['end_to_end_seconds']:6.2f}s  peak {row['peak_driver_gib']:.2f} GiB"
                   f"  swap {row['swap_used_mib']:.0f} MiB"
                   + (f"  PSNR {row['psnr_vs_dense']:.1f} dB" if "psnr_vs_dense" in row else ""), flush=True)
@@ -191,6 +255,18 @@ def main() -> int:
         psnrs = [r["psnr_vs_dense"] for r in rows if "psnr_vs_dense" in r and np.isfinite(r["psnr_vs_dense"])]
         summary = {
             "recipe": spec,
+            "empty_cache_between_images": args.empty_cache_between_images,
+            "text_quant": args.text_quant or "fp16",
+            "text_storage_mib": text_report.get("storage_mib"),
+            "cfg_truncate_last": args.cfg_truncate_last,
+            "cfg_truncate_head": args.cfg_truncate_head,
+            "kv_bits": args.kv_bits or 16,
+            "seed_offset": args.seed_offset,
+            "mps_experiment": args.mps_experiment + ("+fused-rmsnorm" if args.fused_rmsnorm else ""),
+            "skip_blocks": f"{args.skip_blocks}@pn>={args.skip_from_pn}" if args.skip_blocks else "off",
+            "diffusion_steps": args.diffusion_steps or "default",
+            "attn_window": f"{args.attn_window}@pn>={args.attn_window_min_pn},sinks={args.attn_sink_scales}"
+                           if args.attn_window else "off",
             "prompts": len(rows),
             "release_final_kv": args.release_final_kv,
             "text_encoder_freed": not args.keep_text_encoder,
@@ -204,6 +280,10 @@ def main() -> int:
             "ffn_hidden_mean": mean(report["ffn_hidden"]),
             "driver_mib_after_run": (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20,
         }
+        guidance.remove()
+        window.remove()
+        skipper.remove()
+        kv_quant.remove()
         del model, text_model, tokenizer, encoded
         gc.collect()
         torch.mps.empty_cache()
@@ -213,6 +293,7 @@ def main() -> int:
             summary["generation_fid"] = quality.get("generation_fid")
             report["quality"] = quality
 
+        report["text_encoder"] = text_report
         (out / "results.json").write_text(json.dumps({"summary": summary, "report": report, "rows": rows}, indent=2, default=str))
         new_file = not summary_path.exists()
         with summary_path.open("a", newline="") as handle:

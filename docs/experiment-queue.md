@@ -7,6 +7,40 @@ Results go in [log.md](log.md); this file only tracks what to run next and why.
 
 _(written at the end of each overnight run)_
 
+**December 1, 2026 (overnight 02:51–08:00).** 26 experiments, all in [log.md](log.md) as "Overnight 01–26". Nothing committed; `git diff 031e5fe` shows every change. Stopped at 08:00 because the remaining queue items (token reduction, end-to-end mixed precision) would not finish by 09:00 and the eval100 budget was used.
+
+**Final numbers on eval100 (100 held-out prompts, M2 Pro 16 GiB):**
+
+| Configuration | Pipeline storage | s/image | ΔCLIP vs dense [95% CI] | FID-100 |
+| --- | ---: | ---: | ---: | ---: |
+| dense | 4,341 MiB | 12.72 | — (0.3243) | 178.4 |
+| guidance truncation `--cfg-truncate-last 3 --cfg-truncate-head` | 4,341 MiB | **8.12 (−36%)** | −0.0016 [−0.0033, +0.0002] | **177.6** |
+| + `w=4,g=128,awq_clip=1` HART + `--text-quant w=3,g=128,awq=1,clip=1,emb=1` | **1,019 MiB (4.3×)** | 8.13 (−36%) | −0.0119 [−0.0179, −0.0065] | 183.3 |
+| **fast** (morning run; flags below) | 4,341 MiB | **6.71 (−47%)** | −0.0019 [−0.0039, +0.0001] | **174.9** |
+| **fast + small** (morning run) | **1,215 MiB (3.6×)** | **6.74 (−47%)** | −0.0043 [−0.0089, +0.0002] | 179.9 |
+
+**Recommended configurations (built on dev20 × 3 seeds, then confirmed on eval100 the next morning; see the table above):**
+
+| Name | Flags / recipe | Pipeline storage | s/image | Expected quality cost |
+| --- | --- | ---: | ---: | --- |
+| **fast** | `--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4 --mps-experiment fused-rope --fused-rmsnorm`, recipe `dense` | 4,341 MiB | **6.69 (−47%)** | none measurable (truncation −0.0016 on eval100; extras −0.0006 [−0.003, +0.001]) |
+| **fast + small** | same flags, recipe `w=4,g=64,awq_clip=1`, `--text-quant w=4,g=128,awq=1,clip=1,emb=1` | **1,215 MiB (3.6×)** | **6.69 (−47%)** | ΔCLIP ≈ −0.005 (HART g64 −0.0008, text W4 −0.0044), FID +~10 |
+
+**What worked:** guidance truncation at the last 3 scales (largest win; those scales are two thirds of the time), skipping 4 late blocks only at the last 3 scales, 4 diffusion-head steps, the Mac branch's exact fusions stacked on top (−0.44 s, pixel-identical), AWQ clipping search (W3 CLIP 0.269 → 0.308), W4 group-64 HART, W4 text-encoder quantization, and clearing the MPS cache per image (memory flat ≤ 8.2 GiB).
+
+**What did not:** scale-window attention (blurs), FFN channel pruning for speed (attention dominates; 20% saves 0.36 s at −0.019 CLIP), greedy mixed W3/W4, least-squares refit after pruning, KV4 (KV8 is free but needs a kernel to save memory), trimming text padding (not exact).
+
+**Default check:** with every new option at its default, the current code reproduces the Overnight 01 dense images pixel for pixel (2 prompts, `samples/overnight/27-default-check/`).
+
+**Method notes:** dev20 sampling noise is ~0.002 CLIP and ~15 FID-20 (Overnight 19), so single-seed dev20 can hide losses of ~0.005; three seed sets were used for the final attributions.
+
+**Decisions for you:**
+1. ~~Run eval100 for fast and fast + small.~~ Done the next morning: both confirmed (log entry "Morning: eval100 for the fast and fast + small configurations").
+2. Commit tonight's work. New, all off by default and documented in [hart/compression/README.md](../hart/compression/README.md): `guidance.py`, `depth.py`, `attention_window.py`, `kv_quant.py`, `text_encoder.py`, `profile_stages.py`, AWQ clipping (`awq_clip`), `bits`, `ffn_refit`, and eval flags (`--cfg-truncate-last/-head`, `--skip-blocks`, `--diffusion-steps`, `--text-quant`, `--kv-bits`, `--attn-window`, `--mps-experiment`, `--seed-offset`, `--empty-cache-between-images`).
+3. Copy the key result files into `docs/results/` if others should be able to follow the log links (`samples/` is gitignored).
+
+**Images:** `samples/overnight/grid-speed-quant.jpg` (dev20) and `samples/eval100/grid-eval100.jpg` (eval100).
+
 ## Scope
 
 Methods must be reasonably within the scope of MIT 6.5940 (EfficientML): pruning and
@@ -54,16 +88,10 @@ FID-20 is noisy. Treat CLIP changes under about 0.005 and FID-20 changes under a
 
 ## Next
 
-1. **Fix memory growth within a run** (engineering). Call `torch.mps.empty_cache()` and `gc.collect()` after each image in `compression_eval.py`. Run dense on dev20. Success: peak memory and swap stay flat, timings stay ~12.8 s to the last prompt, and pixels are identical to the earlier dense run.
-2. **Profile where time goes** (engineering). Time per stage on 2 prompts: transformer blocks split into attention / FFN / other, diffusion head, VAE decoder, and per scale. This decides whether pruning can ever speed things up, and which part to target.
-3. **Trim padded text tokens** (catalogue PR-a). Drop masked context positions from attention and the KV cache. Runtime flag `--trim-text-padding` (exact optimization, so a flag, not a recipe key). Success: images identical or within fp16 noise of dense on 4 prompts, then a dev20 timing run.
-4. **AWQ weight clipping search** (catalogue QX-c). Key `awq_clip=1`. Run W4 g128 and W3 g128 on dev20. Success: CLIP/FID at least as good as AWQ without clipping, with the clearest gain expected at W3.
-5. **Least-squares refit after FFN pruning** (lecture: channel pruning with reconstruction). After channel removal, solve `down_proj` on the kept channels to match the dense FFN output on calibration rows, replacing bias compensation. Recipe flag `ffn_refit=1`. Run on the 20% schedule. Success: CLIP and FID closer to dense than the 20% schedule.
-6. **Rerun 20% schedule + W4 AWQ g128**, and **10% schedule + W4 AWQ g128** (lab + lab). The main "pruning + quantization" results; the earlier 20% + W4 run was stopped.
-7. **W3 AWQ g128 and W4 AWQ g64** (lab). Storage vs quality below 4 bits.
-8. **Mixed precision** (lecture: HAQ idea). A per-layer quantization sensitivity scan, then 8-bit for the most sensitive layers (expected: blocks 0–1, maybe `qkv`) and 3 or 4 bits elsewhere at the same average bits.
-9. **Depth pruning** (adapted: structured pruning). Score each block by how little it changes the residual stream on calibration data; drop the 1, 2 and 3 least important blocks. Success: a real latency gain with CLIP within ~0.01 of dense.
-10. **Token pruning or merging at the last scales** (lecture: token pruning; related: ToMe). Merge similar tokens at the 48×48 and 64×64 scales inside the transformer, then unmerge. Needs a careful implementation; start with one ratio on 4 prompts.
+1. **eval100 for the two recommended configurations** (fast; fast + small). Needs a new night's eval100 budget or the user's go-ahead.
+2. **Token reduction at the last scale** (catalogue V-a/V-b; Lec 15 SpAtten, Lec 16 SparseViT). The 64×64 scale is still the largest single cost (2.1 s).
+3. **End-to-end mixed precision** (Lec 6 HAQ) by block group with 3-seed CLIP, now that g64 W4 is near-free: may allow W3 for robust blocks.
+4. **Kernel-level work for what pruning cannot reach**: small scales (25% of the fast configuration) and the VAE decoder (17%); belongs with the Mac inference branch.
 
 ## Recipe catalogue
 
@@ -132,6 +160,8 @@ are not implemented until they appear in [hart/compression/README.md](../hart/co
 
 ### More pruning recipes
 
+- **K-c Scale-window attention**: `--attn-window 1` −10% time but CLIP 0.319, FID-20 276; `--attn-window 2` −5%, CLIP 0.324. Coarse scales carry layout the last scales need. K-d dropped with it. See Dec 1 · Overnight 04–05.
+- **L2-c Least-squares refit** (`ffn_refit=1`): lowers FFN error but not image quality (Overnight 10). Code kept, off by default.
 - **PR-a Trim padded text tokens** (exact; Lec 15 KV-cache optimization). Prompts are padded to 300 tokens and masked, yet every scale attends over all 300. Drop the masked positions from the context and KV cache. Output should be identical or within fp16 noise, with less attention work and memory at every scale.
 - **PR-b Prune the diffusion head** (Lec 4 channel pruning). The residual diffusion MLP runs on every token at every diffusion step. Wanda channel pruning of its `res_blocks` MLPs, and dropping res blocks. Profile first (Next #2).
 - **PR-c Residual-stream width pruning** (Lec 9 Minitron: width pruning + distillation). Remove the least active of the 1,536 hidden channels from every block at once. The largest structured cut, so the riskiest; needs L2-c refit and probably D-a.
@@ -200,6 +230,30 @@ Metal kernels.
 
 _(one line per experiment: name, exact recipe string or flag, result, link to its log entry)_
 
+- **01 Memory fix**: `--empty-cache-between-images` (default on). Peak flat at ≤7.8 GiB (was rising to 9.1), 12.71 s/image, 20/20 images identical. Log: Dec 1 · Overnight 01.
+- **02 Profile**: `python -m hart.compression.profile_stages`. Transformer 80% (64×64 scale alone 40%), attention 61% of transformer, FFN 31%, diffusion head 9%, VAE 10%. Log: Dec 1 · Overnight 02.
+- **03 AWQ clipping**: `awq_clip=1`. W3 g128: CLIP 0.269 → 0.308, FID-20 310 → 266 at 357 MiB; W4: layer error −31%, images unchanged within noise. Log: Dec 1 · Overnight 03.
+- **04–05 Guidance truncation**: `--cfg-truncate-last 1`: 10.28 s (−19%), CLIP 0.3324, FID-20 240; `--cfg-truncate-last 2`: 9.18 s (−28%), CLIP 0.3335, FID-20 245. Log: Dec 1 · Overnight 04–05.
+- **06 Truncation limit**: K = 2 + head 8.66 s (−32%), FID-20 238; K = 3 8.65 s, CLIP 0.3324; K = 4 8.40 s but CLIP 0.3287, FID-20 252. Use K = 3 + head. Log: Dec 1 · Overnight 06.
+- **07 Combined**: with K = 3 + head, W4 g128 + clip: 438 MiB, 8.13 s (−36%), CLIP 0.3286, FID-20 261; 10% + W4: 415 MiB, 7.96 s, CLIP 0.3245; W3: 357 MiB, CLIP 0.309. Log: Dec 1 · Overnight 07.
+- **08 Text encoder W4 AWQ**: `--text-quant w=4,g=128,awq=1,clip=1`: text 2,944 → 1,095 MiB; with W4 HART the pipeline is 1,533 MiB (2.8× smaller), CLIP 0.3315, FID-20 260. Log: Dec 1 · Overnight 08.
+- **09 Text encoder W3 + embeddings**: `--text-quant w=3,g=128,awq=1,clip=1,emb=1`: text 581 MiB, pipeline 1,019 MiB (4.3× smaller), CLIP 0.3339, FID-20 249. W4 + `emb=1`: 765 MiB, CLIP 0.3306. Log: Dec 1 · Overnight 09.
+- **10 Mixed precision + refit**: greedy W3/W4 (397 MiB) CLIP 0.318, on the W3–W4 line; `ffn_refit=1` lowers FFN error 0.172 → 0.150 but CLIP 0.3131 vs 0.3133. Neither kept. Log: Dec 1 · Overnight 10.
+- **11 eval100**: dense 12.72 s, CLIP 0.3243, FID-100 178.4, 4,341 MiB; truncation 8.12 s, ΔCLIP −0.0016 [−0.0033, +0.0002], FID-100 177.6; full pipeline 1,019 MiB, 8.13 s, ΔCLIP −0.012 [−0.018, −0.007], FID-100 183.3. Log: Dec 1 · Overnight 11.
+- **12–14 Group 64, diffusion steps, block importance**: W4 g64 450 MiB CLIP 0.337; W3 g64 no better than g128; `--diffusion-steps 4` 7.84 s at CLIP 0.3323; most skippable late blocks 19, 20, 23, 21. Log: Dec 1 · Overnight 12–14.
+- **15–16 Depth pruning + KV cache**: skip 19,20,21,23 at scales ≥ 36: 7.43 s (−42%), CLIP 0.3327, FID-20 245; 6 blocks 7.08 s, CLIP 0.3307. KV8 free (CLIP 0.3331), KV4 CLIP 0.3234. Log: Dec 1 · Overnight 15–16.
+- **17 Fastest**: truncation + skip 4 blocks + 4 head steps: 7.13 s (−44%), CLIP 0.3320 (dense weights); with W4 HART + W4 text: 1,203 MiB, CLIP 0.3329, FID-20 285 (noisy). Log: Dec 1 · Overnight 17.
+- **18 Fastest profile**: last three scales −58%, head −74%; small scales (1.69 s, 25%) and VAE decoder (1.15 s, 17%) are now the untouched remainder. Log: Dec 1 · Overnight 18.
+- **19 Noise baseline**: dense with seed offsets 1,000 / 2,000: CLIP 0.3349 / 0.3330, FID-20 253 / 245 (vs 0.3331 / 238). Dev20 noise ≈ 0.002 CLIP, 15 FID-20. Log: Dec 1 · Overnight 19.
+- **20 Metal fusions stacked**: `--mps-experiment fused-rope --fused-rmsnorm` on the fastest configuration: 6.69 s (−47% vs dense), 20/20 images identical to unfused. Log: Dec 1 · Overnight 20.
+- **21–22 Final fast + small**: 6.69 s (−47%), 1,203 MiB, CLIP 0.3329. Skipping 6 blocks at 64×64 only: 6.74 s, no gain. Log: Dec 1 · Overnight 21–22.
+- **23 Attribution**: 60 paired images each: W4 HART ΔCLIP −0.0050 [−0.011, +0.001], FID-20 +16; W3 text −0.0064 [−0.012, −0.001]. Costs add up to the eval100 −0.012. Log: Dec 1 · Overnight 23.
+- **24 W4 text encoder**: ΔCLIP −0.0044 [−0.0096, +0.0009], FID-20 240 / 247 / 240 (dense-level), 765 MiB. Recommended over W3 text. Log: Dec 1 · Overnight 24.
+- **25 W4 g64 HART**: ΔCLIP −0.0008 [−0.0055, +0.0041] vs −0.0050 for g128, +12 MiB; FID-20 still ~+11. Recommended. Log: Dec 1 · Overnight 25.
+- **26 Fastest flags × 3 seeds**: skip 4 blocks + 4 head steps on top of truncation: 6.69 s, ΔCLIP −0.0006 [−0.0026, +0.0014], FID-20 unchanged. Log: Dec 1 · Overnight 26.
+
 ## Dropped
 
 _(experiment, reason)_
+
+- **PR-a Trim padded text tokens**: padded tokens are not masked at inference (`attn_bias=None`), so trimming is not exact, and it would remove at most ~3% of attention keys. See Dec 1 · Overnight 02.

@@ -1,0 +1,184 @@
+{
+ "dense": {
+  "prompts": 100,
+  "hart_storage_mib": 1396.9405517578125,
+  "text_storage_mib": 2944.4013671875,
+  "pipeline_storage_mib": 4341.3419189453125,
+  "median_s": 12.719111082609743,
+  "p95_s": 12.773657876532525,
+  "max_peak_driver_gib": 7.9510345458984375,
+  "mean_clip": 0.3242690868675709,
+  "delta_clip": 0.0,
+  "delta_clip_ci95": null,
+  "delta_clip_by_category": {
+   "animals": 0.0,
+   "art": 0.0,
+   "fashion": 0.0,
+   "food": 0.0,
+   "indoor": 0.0,
+   "landscape": 0.0,
+   "logo": 0.0,
+   "people": 0.0,
+   "plants": 0.0,
+   "vehicles": 0.0
+  },
+  "fid": 178.35363509000507,
+  "settings": {
+   "recipe": "dense",
+   "text_quant": "fp16",
+   "cfg_truncate_last": 0,
+   "cfg_truncate_head": false,
+   "skip_blocks": null,
+   "diffusion_steps": "default",
+   "mps_experiment": null
+  }
+ },
+ "truncation": {
+  "prompts": 100,
+  "hart_storage_mib": 1396.9405517578125,
+  "text_storage_mib": 2944.4013671875,
+  "pipeline_storage_mib": 4341.3419189453125,
+  "median_s": 8.124534104252234,
+  "p95_s": 8.202561791054904,
+  "max_peak_driver_gib": 8.1932373046875,
+  "mean_clip": 0.3227115046977997,
+  "delta_clip": -0.0015575821697711946,
+  "delta_clip_ci95": [
+   -0.0033146610856056215,
+   0.00014704376459121705
+  ],
+  "delta_clip_by_category": {
+   "animals": -0.003274223208427429,
+   "art": 0.0029757946729660036,
+   "fashion": 0.0004564985632896423,
+   "food": -0.0023675769567489623,
+   "indoor": -6.191432476043701e-05,
+   "landscape": -0.004267185926437378,
+   "logo": 0.0029954582452774046,
+   "people": -0.0042758345603942875,
+   "plants": -0.0023172378540039064,
+   "vehicles": -0.0054396003484725956
+  },
+  "fid": 177.57667352406168,
+  "settings": {
+   "recipe": "dense",
+   "text_quant": "fp16",
+   "cfg_truncate_last": 3,
+   "cfg_truncate_head": true,
+   "skip_blocks": "off",
+   "diffusion_steps": "default",
+   "mps_experiment": null
+  }
+ },
+ "smallest": {
+  "prompts": 100,
+  "hart_storage_mib": 437.5968017578125,
+  "text_storage_mib": 581.051025390625,
+  "pipeline_storage_mib": 1018.6478271484375,
+  "median_s": 8.130455853650346,
+  "p95_s": 8.192030042409897,
+  "max_peak_driver_gib": 8.1854248046875,
+  "mean_clip": 0.3123986347019672,
+  "delta_clip": -0.011870452165603639,
+  "delta_clip_ci95": [
+   -0.01781592220067978,
+   -0.006325751841068268
+  ],
+  "delta_clip_by_category": {
+   "animals": -0.0034688889980316164,
+   "art": -0.006192788481712341,
+   "fashion": -0.009789475798606872,
+   "food": -0.009125921130180358,
+   "indoor": -0.008624780178070068,
+   "landscape": -0.02162974178791046,
+   "logo": -0.0005145460367202759,
+   "people": -0.01882365643978119,
+   "plants": -0.006439206004142761,
+   "vehicles": -0.03409551680088043
+  },
+  "fid": 183.26424336195305,
+  "settings": {
+   "recipe": "w=4,g=128,awq_clip=1",
+   "text_quant": "w=3,g=128,awq=1,clip=1,emb=1",
+   "cfg_truncate_last": 3,
+   "cfg_truncate_head": true,
+   "skip_blocks": "off",
+   "diffusion_steps": "default",
+   "mps_experiment": null
+  }
+ },
+ "fast": {
+  "prompts": 100,
+  "hart_storage_mib": 1396.9405517578125,
+  "text_storage_mib": 2944.4013671875,
+  "pipeline_storage_mib": 4341.3419189453125,
+  "median_s": 6.707011729478836,
+  "p95_s": 6.746439540758729,
+  "max_peak_driver_gib": 8.0916748046875,
+  "mean_clip": 0.32234628483653066,
+  "delta_clip": -0.0019228020310401916,
+  "delta_clip_ci95": [
+   -0.003947261869907379,
+   2.5736093521118162e-05
+  ],
+  "delta_clip_by_category": {
+   "animals": 0.0004477411508560181,
+   "art": 0.002482244372367859,
+   "fashion": -0.0025280386209487913,
+   "food": -0.0005409985780715943,
+   "indoor": -0.0006859034299850463,
+   "landscape": -0.0016837835311889649,
+   "logo": -0.002669122815132141,
+   "people": -0.00488702654838562,
+   "plants": -0.0027345895767211916,
+   "vehicles": -0.006428542733192444
+  },
+  "fid": 174.9142636178661,
+  "settings": {
+   "recipe": "dense",
+   "text_quant": "fp16",
+   "cfg_truncate_last": 3,
+   "cfg_truncate_head": true,
+   "skip_blocks": "19,20,21,23@pn>=36",
+   "diffusion_steps": 4,
+   "mps_experiment": "fused-rope+fused-rmsnorm"
+  }
+ },
+ "fast-small": {
+  "prompts": 100,
+  "hart_storage_mib": 450.2530517578125,
+  "text_storage_mib": 765.058837890625,
+  "pipeline_storage_mib": 1215.3118896484375,
+  "median_s": 6.740846459055319,
+  "p95_s": 26.941302709281445,
+  "max_peak_driver_gib": 8.0604248046875,
+  "mean_clip": 0.3200173217058182,
+  "delta_clip": -0.004251765161752701,
+  "delta_clip_ci95": [
+   -0.008901086300611497,
+   0.00018441662192344665
+  ],
+  "delta_clip_by_category": {
+   "animals": 0.0035077840089797973,
+   "art": -0.00426250696182251,
+   "fashion": 0.00466204434633255,
+   "food": -0.0011173158884048462,
+   "indoor": -0.0032895922660827635,
+   "landscape": -0.010214778780937194,
+   "logo": -0.001268482208251953,
+   "people": -0.00979030430316925,
+   "plants": -0.003159412741661072,
+   "vehicles": -0.017585086822509765
+  },
+  "fid": 179.94688319978525,
+  "settings": {
+   "recipe": "w=4,g=64,awq_clip=1",
+   "text_quant": "w=4,g=128,awq=1,clip=1,emb=1",
+   "cfg_truncate_last": 3,
+   "cfg_truncate_head": true,
+   "skip_blocks": "19,20,21,23@pn>=36",
+   "diffusion_steps": 4,
+   "mps_experiment": "fused-rope+fused-rmsnorm"
+  }
+ }
+}

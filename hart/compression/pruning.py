@@ -52,7 +52,8 @@ def _new_linear(in_features: int, out_features: int, bias: bool, like: torch.Ten
 @torch.no_grad()
 def prune_ffn_channels_(ffn: nn.Module, ratio: float, act_norm: torch.Tensor | None = None,
                         act_mean: torch.Tensor | None = None, criterion: str = "wanda",
-                        bias_compensation: bool = True, multiple: int = 128) -> torch.Tensor:
+                        bias_compensation: bool = True, multiple: int = 128,
+                        refit_samples: torch.Tensor | None = None) -> torch.Tensor:
     """Remove ``ratio`` of a LlamaMLP's intermediate channels in place. Returns kept indices.
 
     The kept width is rounded to ``multiple`` so group quantization (group 128)
@@ -106,6 +107,70 @@ def prune_ffn_channels_(ffn: nn.Module, ratio: float, act_norm: torch.Tensor | N
             bias += compensation
         new_down.bias.copy_(bias)
 
+    if refit_samples is not None:
+        weight_fit, bias_fit, info = refit_down(old_down.weight.float(), old_down.bias, kept,
+                                                refit_samples.to(down.device, torch.float32))
+        if not has_bias:
+            new_down = _new_linear(keep, old_down.out_features, True, old_down.weight)
+        new_down.weight.copy_(weight_fit)
+        new_down.bias.copy_(bias_fit)
+        ffn.refit_info = info
+
     ffn.gate_proj, ffn.up_proj, ffn.down_proj = gate, up, new_down
     ffn.hidden_features = keep
     return kept.cpu()
+
+
+@torch.no_grad()
+def refit_down(weight: torch.Tensor, bias: torch.Tensor | None, kept: torch.Tensor, h: torch.Tensor,
+               ridges=(0.03, 0.1, 0.3, 1.0, 3.0, 10.0), holdout: float = 0.2):
+    """Least-squares reconstruction of ``down_proj`` after channel pruning (Lec 4).
+
+    Channel pruning with reconstruction refits the next layer so the pruned block
+    reproduces the dense output on calibration data. With h = real down_proj inputs
+    (calibration rows) and Y = h W^T + b the dense output, solve for the kept
+    columns W' and a new bias b' by ridge regression toward the original kept
+    weights (so few rows cannot overfit):
+
+        min ||[h_k, 1] [W', b']^T - Y||^2 + lam ||[W', b'] - [W_k, b + W_r mean(h_r)]||^2
+
+    lam is lam_rel * trace(A^T A) / dim, with lam_rel chosen on a held-out split.
+    The bias-compensation solution is the prior, so lam -> infinity reduces to it.
+    """
+    n = h.shape[0]
+    generator = torch.Generator().manual_seed(0)
+    order = torch.randperm(n, generator=generator).to(h.device)
+    n_val = max(1, int(n * holdout))
+    val, train = order[:n_val], order[n_val:]
+    b0 = bias.float() if bias is not None else torch.zeros(weight.shape[0], device=h.device)
+    removed = torch.ones(weight.shape[1], dtype=torch.bool, device=h.device)
+    removed[kept.to(h.device)] = False
+    prior_bias = b0 + weight[:, removed] @ h[:, removed].mean(0)
+    prior = torch.cat((weight[:, kept], prior_bias[:, None]), dim=1)  # [out, k + 1]
+    target = h @ weight.T + b0  # dense output
+
+    def design(rows):
+        return torch.cat((h[rows][:, kept], torch.ones(len(rows), 1, device=h.device)), dim=1)
+
+    def solve(rows, lam_rel):
+        a = design(rows)
+        gram = a.T @ a
+        lam = lam_rel * gram.diagonal().mean()
+        rhs = a.T @ target[rows] + lam * prior.T
+        gram.diagonal().add_(lam)
+        return torch.linalg.solve(gram.cpu(), rhs.cpu()).to(h.device).T  # [out, k + 1]
+
+    def error(solution, rows):
+        a = design(rows)
+        return ((a @ solution.T - target[rows]).norm(dim=1) / target[rows].norm(dim=1).clamp(min=1e-6)).mean().item()
+
+    prior_error = error(prior, val)
+    scores = {lam: error(solve(train, lam), val) for lam in ridges}
+    best = min(scores, key=scores.get)
+    if scores[best] >= prior_error:  # never worse than bias compensation on held-out rows
+        solution, best = prior, float("inf")
+    else:
+        solution = solve(order, best)
+    info = {"lambda_rel": best, "val_error_prior": prior_error, "val_error_refit": min(scores[b] for b in scores),
+            "rows": n}
+    return solution[:, :-1].contiguous(), solution[:, -1].contiguous(), info

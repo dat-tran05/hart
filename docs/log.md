@@ -435,3 +435,414 @@ Median end-to-end latency fell from 8.841 s to 8.202 s (1.078×), and p95 fell f
 **Memory growth within a run.** The sampled peak rose from 7.8 GiB on the first prompt to 11.1 GiB by the seventeenth. Swap grew from 3.9 to 7.0 GiB, and the last three images took 22, 31 and 49 s instead of about 12.5 s. The quantization sweep showed a smaller climb (9.1 to 10.1 GiB). The cause is unconfirmed; a likely one is the MPS caching allocator retaining blocks as prompt shapes change. Next, test `torch.mps.empty_cache()` between images before running eval100.
 
 [Run output](../samples/dev20-prune-v2/)
+
+## December 1, 2026 · Overnight 01: clearing the MPS cache between images
+
+**Setup.** Queue item 1. `evaluation/compression_eval.py` now runs `gc.collect()` and `torch.mps.empty_cache()` after every image (`--empty-cache-between-images`, on by default; `--no-empty-cache-between-images` restores the old behaviour). Dense recipe, all 20 dev prompts, configuration B, compared pixel by pixel with `samples/dev20-quant/dense`. M2 Pro, 16 GiB, code at `031e5fe` plus this change.
+
+| Run | Peak driver memory | Swap during run | Median s/image | Images identical to earlier dense | CLIP | FID-20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Earlier dense (no clearing) | 8.5 → 9.1 GiB, rising | not recorded | 12.84 | — | 0.3331 | 238 |
+| With clearing | 6.8–7.8 GiB, flat | 3.9 → 3.6 GiB, falling | **12.71** | **20 / 20** | 0.3331 | 238 |
+
+**Interpretation.** After clearing, the driver allocation returns to the same 2,158 MiB after every image, so nothing is retained between prompts. The climb seen earlier was allocator caching, not a leak. The output is unchanged, as expected for a cache release. The worst growth before (7.8 → 11.1 GiB) happened with pruned recipes; the next pruned run will confirm the fix there too.
+
+**Decision.** Keep it on by default. Timing comparisons from now on use this setting; the earlier 12.84 s dense figure should be compared with 12.71 s.
+
+[Run output](../samples/overnight/01-memfix/) · [Log](../samples/overnight/01-memfix.log)
+
+## December 1, 2026 · Overnight 02: where HART's time goes
+
+**Setup.** Queue item 2. New `hart/compression/profile_stages.py`: dense model, 2 dev prompts after one warm-up, configuration B with per-image cache clearing. Stage pass uses HART's own `stage_timer` (synchronized at stage boundaries only, 12.50 s/image, close to the 12.71 s untimed median). Component pass also synchronizes around every block's attention and FFN (12.85 s/image), used only for shares.
+
+| Stage | s/image | Share of total |
+| --- | ---: | ---: |
+| Transformer, all 14 scales | 10.03 | 80% |
+| · 64×64 (last scale) | 5.01 | 40% |
+| · 48×48 | 2.24 | 18% |
+| · 36×36 | 1.09 | 9% |
+| · 27×27 and below (11 scales) | 1.69 | 14% |
+| Residual diffusion head | 1.10 | 9% |
+| VAE decoder | 1.21 | 10% |
+
+| Inside the transformer | Attention | FFN | Other |
+| --- | ---: | ---: | ---: |
+| All scales | 61% | 31% | 9% |
+| 64×64 scale | 3.42 s | 1.27 s | — |
+| 48×48 scale | 1.37 s | 0.71 s | — |
+
+**Interpretation.** Two thirds of the time is the last three scales, and there attention costs about twice the FFN, because each of the 2×4,096 queries at 64×64 attends to every earlier token (about 9,800 keys). FFN channel pruning can save at most 31% × 80% ≈ 25% even at 100%; the 20% schedule could save at most ~5%, and the measured gain was nil. Speed has to come from the last scales and from attention: fewer queries (guidance truncation, token reduction), fewer keys (scale-window attention, KV pruning), or skipping work at the last scales. Pruning and quantization remain the storage track.
+
+The text-padding trim (queue item 3) was based on the assumption that padded text tokens were masked out. They are not: at inference `attn_bias` is `None`, so padded tokens are ordinary keys and removing them changes the output, while saving at most 300 of ~9,800 keys (~3% of attention). Dropped.
+
+**Decision.** Reorder the queue: guidance truncation at late scales (V-e) and scale-window attention (K-c) move ahead of the remaining quality work.
+
+[Profile](../samples/overnight/02-profile/dense.json) · [Log](../samples/overnight/02-profile.log)
+
+## December 1, 2026 · Overnight 03: AWQ clipping search
+
+**Setup.** Queue item 3. New recipe key `awq_clip=1`: after AWQ scaling, search a clipping ratio r ∈ [0.5, 1] for every (output row, input group), minimizing that group's contribution to the output error on the 512 calibration rows (AWQ's clipping step, Lin et al., Lec 13; omitted in Lab 4). The clipped weights are kept only if they lower the layer's error. Dev20, configuration B with per-image cache clearing, compared with the dense run from Overnight 01 and the W4 AWQ run from November 30.
+
+| Recipe | HART storage | Mean layer error (relative) | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dense | 1,397 MiB | 0 | 0.3331 | 238 | 12.71 |
+| `w=4,g=128` (Nov 30) | 438 MiB | 0.0046 | 0.3265 | 258 | — |
+| `w=4,g=128,awq_clip=1` | 438 MiB | **0.0032** | 0.3266 | 261 | 12.70 |
+| `w=3,g=128` | 357 MiB | 0.0212 | 0.2693 | 310 | 12.72 |
+| `w=3,g=128,awq_clip=1` | 357 MiB | **0.0120** | **0.3084** | **266** | 12.70 |
+
+**Interpretation.** Clipping cuts layer error by 31% at W4 and 43% at W3. At W4 the images were already close to dense, and the gain does not show in CLIP or FID-20 (both within noise of W4 without clipping). At W3 it recovers most of the damage: CLIP −0.064 → −0.025 relative to dense, FID-20 310 → 266. Mean clip ratios were 0.95–0.96. Latency is unchanged, as expected for simulated quantization.
+
+**Decision.** Use `awq_clip=1` for all sub-4-bit recipes. W3 + clip (357 MiB, 3.9× smaller than dense) is a candidate for the storage–quality curve; mixed precision (queue item 9) should start from W3 + clip.
+
+[Run output](../samples/overnight/03-awqclip/) · [Log](../samples/overnight/03-awqclip.log)
+
+## December 1, 2026 · Overnight 04–05: guidance truncation and scale-window attention
+
+**Setup.** Queue items 4 and 5, the two speed ideas the profile pointed to. Both are hooks in `hart/compression/` (no model-code edits) and runtime flags of `compression_eval.py`, off by default.
+
+* `--cfg-truncate-last K` (`guidance.py`, tag **new**; Lec 17 classifier-free guidance): at the last K scales, run only the conditional half of the CFG batch and drop the unconditional half of the KV cache. Those scales then get no guidance. HART's guidance weight grows with scale (t = 4.5 · si / 13), so this removes the strongest guidance.
+* `--attn-window W` (`attention_window.py`, tag **new**; Lec 15 StreamingLLM sinks and window attention, Lec 18 Radial Attention): from the 36×36 scale on, the KV cache keeps only the 300 text tokens and the previous W scales; older scales are evicted permanently.
+
+Gate: 4 dev prompts, CLIP within 0.01 of dense (all four passed). Then all 20 dev prompts with FID, configuration B with cache clearing, PSNR against the Overnight 01 dense images. Dense reference: 12.71 s, CLIP 0.3331, FID-20 238.
+
+| Setting | Median s/image | vs dense | Mean CLIP | FID-20 | Mean PSNR vs dense | Peak memory |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dense | 12.71 | — | 0.3331 | 238 | identical | 7.83 GiB |
+| `--cfg-truncate-last 1` | **10.28** | **−19%** | 0.3324 | 240 | 31.8 dB | 7.89 GiB |
+| `--cfg-truncate-last 2` | **9.18** | **−28%** | 0.3335 | 245 | 25.2 dB | 7.28 GiB |
+| `--attn-window 1` | 11.50 | −10% | 0.3187 | 276 | 18.7 dB | 7.83 GiB |
+| `--attn-window 2` | 12.02 | −5% | 0.3235 | 263 | 19.1 dB | 7.83 GiB |
+
+**Interpretation.** Guidance truncation is the first optimization in this project that makes HART substantially faster. Dropping guidance at the 64×64 scale costs nothing measurable: CLIP −0.0007, FID-20 +2, and the images stay very close to dense (31.8 dB, where pruned or quantized recipes are near 10–12 dB because sampling diverges). Truncating the last two scales is 28% faster at the same CLIP and FID-20 +7 (within FID-20 noise). The late scales mostly add texture on a layout that guidance has already fixed at the coarse scales, so guidance there matters little despite its large weight.
+
+The scale window hurts quality for small speed gains: evicting the coarse scales removes the global layout context the last scales attend to, and the saving is smaller than the attention share suggests because the window still keeps the 36×36 and 48×48 tokens (or the current scale's own 4,096 keys dominate).
+
+**Decision.** Keep guidance truncation; next measure K = 3 and 4 and the diffusion-head variant (`--cfg-truncate-head`) to find the limit, then combine the best K with W4 AWQ and pruning. Drop the scale window as a speed method (catalogue K-c); head-wise windows (K-d) are also dropped since they would save less.
+
+[Gate output](../samples/overnight/04-speed-gate/) · [Dev20 output](../samples/overnight/05-speed-dev20/) · [Log](../samples/overnight/05-speed-dev20.log)
+
+## December 1, 2026 · Overnight 06: how far guidance truncation can go
+
+**Setup.** Follow-up to Overnight 04–05. Dev20, configuration B with cache clearing, dense recipe, FID and PSNR against the Overnight 01 dense run. `--cfg-truncate-head` also runs the residual diffusion head on the conditional half (cfg = 1); it draws fewer random numbers per step, so its images differ slightly from truncation without it.
+
+| Setting | Median s/image | vs dense | Mean CLIP | FID-20 | Mean PSNR vs dense |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dense | 12.71 | — | 0.3331 | 238 | identical |
+| last 2 scales | 9.18 | −28% | 0.3335 | 245 | 25.2 dB |
+| last 2 scales + head | 8.66 | −32% | 0.3320 | **238** | 23.5 dB |
+| last 3 scales | 8.65 | −32% | 0.3324 | 241 | 22.0 dB |
+| last 4 scales | 8.40 | −34% | 0.3287 | 252 | 20.0 dB |
+
+**Interpretation.** Each truncated scale saves time in proportion to its size, so the gain flattens after three scales (36×36, 48×48, 64×64): the fourth (27×27) saves 0.25 s and is the first setting where CLIP drops (−0.004) and FID-20 rises noticeably. Running the diffusion head on half the batch saves another ~0.5 s with no quality cost.
+
+**Decision.** Use `--cfg-truncate-last 3 --cfg-truncate-head` as the speed setting for the combined recipes (expected ~8.1 s). Keep K = 2 + head as the conservative alternative.
+
+[Output](../samples/overnight/06-cfg-limit/) · [Log](../samples/overnight/06-cfg-limit.log)
+
+## December 1, 2026 · Overnight 07: combined speed + storage recipes
+
+**Setup.** Queue item 5. All recipes run with `--cfg-truncate-last 3 --cfg-truncate-head` (Overnight 06). Dev20, configuration B with cache clearing, PSNR against the Overnight 01 dense images (no truncation).
+
+| Recipe (all with truncation) | HART storage | Median s/image | vs dense 12.71 s | Mean CLIP | FID-20 | Mean PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dense, no truncation (reference) | 1,397 MiB | 12.71 | — | 0.3331 | 238 | identical |
+| `dense` | 1,397 MiB | 8.14 | −36% | 0.3322 | 241 | 21.3 dB |
+| `w=4,g=128,awq_clip=1` | **438 MiB** | **8.13** | **−36%** | **0.3286** | 261 | 12.1 dB |
+| `schedule=…ffn10.json,w=4,g=128,awq_clip=1` | 415 MiB | 7.96 | −37% | 0.3245 | 272 | 10.8 dB |
+| `w=3,g=128,awq_clip=1` | 357 MiB | 8.13 | −36% | 0.3090 | 267 | 10.4 dB |
+
+**Interpretation.** Speed and storage combine independently: quantization is simulated and does not change latency, so every recipe runs at ~8.1 s, and truncation does not change the quality cost of quantization (W4 + clip: CLIP −0.004 with or without truncation). The 10% pruning schedule saves 23 MiB and 0.17 s but costs another 0.004 CLIP and 11 FID-20; W3 saves 81 MiB at a larger quality cost. The best trade-off is W4 + clip with truncation: 3.2× smaller and 36% faster than dense, CLIP 0.3286 vs 0.3331.
+
+**Decision.** Candidate final recipes for eval100: dense (reference), `w=4,g=128,awq_clip=1` + truncation, and one of 10%-pruned + W4 or W3 for the storage end of the curve. Next: quantize the text encoder (the largest remaining storage).
+
+[Output](../samples/overnight/07-combined/) · [Log](../samples/overnight/07-combined.log)
+
+## December 1, 2026 · Overnight 08: quantizing the Qwen text encoder
+
+**Setup.** Queue item 5 (catalogue QX-a; Lec 13 AWQ for visual language models). New `hart/compression/text_encoder.py` and `--text-quant` flag: AWQ (W4, g128, with clipping search) on all 196 Linears of the Qwen2 text encoder (1.31B of its 1.54B parameters), calibrated on input rows recorded while encoding the 20 calibration prompts (`evaluation/prompts/calib20.jsonl`, disjoint from dev/eval). The 233M-parameter token embedding stays FP16 here. Dev20 with `--cfg-truncate-last 3 --cfg-truncate-head`; storage counts w + 20/g bits per quantized weight.
+
+| Recipe (all with truncation) | Text encoder | HART | Pipeline total | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dense, FP16 text (Overnight 07) | 2,944 MiB | 1,397 MiB | 4,341 MiB | 0.3322 | 241 | 8.14 |
+| dense, W4 text | 1,095 MiB | 1,397 MiB | 2,492 MiB | 0.3298 | 240 | 8.13 |
+| W4 + clip HART, FP16 text (Overnight 07) | 2,944 MiB | 438 MiB | 3,382 MiB | 0.3286 | 261 | 8.13 |
+| **W4 + clip HART, W4 text** | **1,095 MiB** | **438 MiB** | **1,533 MiB** | **0.3315** | **260** | **8.13** |
+
+**Interpretation.** The text encoder tolerates W4 AWQ: mean layer error 0.49%, and CLIP and FID-20 move within noise in both directions (−0.002 on dense HART, +0.003 on W4 HART). Text encoding takes ~0.27 s per prompt either way (simulated quantization). The full pipeline is now 2.8× smaller than the FP16 pipeline, and 36% faster, at dense-level CLIP.
+
+**Decision.** Include W4 text quantization in the final pipeline. Next: quantize the embedding table too (`emb=1`, saves ~330 MiB more) and test W3 text.
+
+[Output](../samples/overnight/08-textquant/) · [Log](../samples/overnight/08-textquant.log)
+
+## December 1, 2026 · Overnight 09: text-encoder embeddings and 3-bit text encoder
+
+**Setup.** Follow-up to Overnight 08. HART `w=4,g=128,awq_clip=1` with `--cfg-truncate-last 3 --cfg-truncate-head`; text encoder quantized with AWQ + clipping, and its 233M-parameter token embedding table also quantized with RTN at the same bits and group size (`emb=1`). Dev20.
+
+| Text encoder | Text storage | Pipeline total | Mean text-layer error | Mean CLIP | FID-20 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FP16 (Overnight 07) | 2,944 MiB | 3,382 MiB | 0 | 0.3286 | 261 |
+| W4, FP16 embeddings (Overnight 08) | 1,095 MiB | 1,533 MiB | 0.49% | 0.3315 | 260 |
+| `w=4,g=128,awq=1,clip=1,emb=1` | 765 MiB | 1,203 MiB | 0.49% | 0.3306 | 276 |
+| `w=3,g=128,awq=1,clip=1,emb=1` | **581 MiB** | **1,019 MiB** | 1.85% | **0.3339** | 249 |
+
+**Interpretation.** Quantizing the embedding table and going to W3 both leave CLIP at the dense level (0.3331). FID-20 moves by ±15 between these runs in no consistent direction (276 for W4 + embeddings, 249 for W3 + embeddings), which is the noise level of a 20-image FID; it cannot separate them. The text encoder is far more robust to quantization than HART: W3 HART lost 0.024 CLIP, W3 text lost none. Conditioning features pass through HART's context projection and normalization, which likely absorbs small errors.
+
+**Decision.** Final pipeline candidate: W4 + clip HART, W3 + clip + embeddings text encoder, truncation K = 3 + head: 1,019 MiB vs 4,341 MiB FP16 (4.3× smaller), 8.1 s vs 12.7 s (−36%). Confirm on eval100.
+
+[Output](../samples/overnight/09-textquant2/) · [Log](../samples/overnight/09-textquant2.log)
+
+## December 1, 2026 · Overnight 10: mixed 3/4-bit HART and least-squares refit after pruning
+
+**Setup.** Queue items 5a and 6, dev20, all with `--cfg-truncate-last 3 --cfg-truncate-head`.
+
+* Mixed precision (Lec 6 HAQ, simplified): new recipe key `bits=<json>` sets bits per layer. The assignment upgrades layers from W3 to W4 in order of (W3 error − W4 error) per parameter, from the per-layer AWQ errors recorded in Overnight 03, until half the parameters are W4 ([assignment](../samples/overnight/bits-w3w4-greedy.json); 67 of 120 layers, all `qkv_proj` stay W3).
+* Refit (Lec 4 channel pruning with reconstruction): new recipe key `ffn_refit=1` solves each pruned block's `down_proj` and bias by ridge regression on the 512 calibration rows of its input, toward the bias-compensated weights, with the ridge strength chosen on a 20% held-out split. CPU check before the run: on independent rows, FFN error at 25% pruning fell 0.210 → 0.179 (block 4), 0.301 → 0.288 (block 12), 0.131 → 0.107 (block 20).
+
+| Recipe | HART storage | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: | ---: |
+| `w=4,g=128,awq_clip=1` (Overnight 07) | 438 MiB | 0.3286 | 261 | 8.13 |
+| `bits=…greedy.json,w=3,g=128,awq_clip=1` (3.66 bits incl. scales) | 397 MiB | 0.3182 | 282 | 8.13 |
+| `w=3,g=128,awq_clip=1` (Overnight 07) | 357 MiB | 0.3090 | 267 | 8.13 |
+| `schedule=…ffn20.json` | 1,224 MiB | 0.3133 | 275 | 7.77 |
+| `schedule=…ffn20.json,ffn_refit=1` | 1,224 MiB | 0.3131 | 273 | 7.78 |
+
+**Interpretation.** The mixed assignment lands where linear interpolation between W3 and W4 would put it (CLIP 0.318 at the halfway storage point); ranking layers by their own reconstruction error does not find layers whose precision matters more for the images. The refit lowers the held-out FFN error of the pruned blocks (mean 0.172 → 0.150) but changes neither CLIP nor FID-20: as with the failed first schedules, a smaller local error does not translate into image quality, because sampling diverges anyway and the pruning loss is dominated by a few sensitive blocks. 20% pruning saves 0.36 s per image on top of truncation (−4%).
+
+**Decision.** Neither enters the final recipe. A quality-aware mixed assignment would need an end-to-end sensitivity signal (e.g. 4-prompt CLIP per block group), which is too slow for tonight. Drop the refit as a quality fix; keep the code (off by default).
+
+[Output](../samples/overnight/10-mixed-refit/) · [Log](../samples/overnight/10-mixed-refit.log)
+
+## December 1, 2026 · Overnight 11: eval100 for the final configurations
+
+**Setup.** The 100 held-out MJHQ prompts (`evaluation/prompts/mjhq-eval100.jsonl`, 10 per category, never used for tuning), configuration B with per-image cache clearing, M2 Pro 16 GiB, code at `031e5fe` plus tonight's uncommitted changes. CLIP ViT-B/32 cosine and clean-FID against the 100 matching MJHQ reference images. Paired CLIP differences use the same prompt and seed; the interval is a 5,000-sample bootstrap over prompts. Storage counts w + 20/g bits per quantized weight (FP16 elsewhere) for HART plus the Qwen text encoder.
+
+| Configuration | HART | Text encoder | Pipeline | Median s/image | p95 s/image | Mean CLIP | Paired ΔCLIP vs dense [95% CI] | FID-100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dense` | 1,397 MiB | 2,944 MiB | 4,341 MiB | 12.72 | 12.77 | 0.3243 | — | 178.4 |
+| `dense` + `--cfg-truncate-last 3 --cfg-truncate-head` | 1,397 MiB | 2,944 MiB | 4,341 MiB | **8.12** | 8.20 | 0.3227 | −0.0016 [−0.0033, +0.0002] | **177.6** |
+| `w=4,g=128,awq_clip=1` + truncation + `--text-quant w=3,g=128,awq=1,clip=1,emb=1` | 438 MiB | 581 MiB | **1,019 MiB** | **8.13** | 8.19 | 0.3124 | −0.0119 [−0.0179, −0.0065] | 183.3 |
+
+Peak sampled driver memory stayed 7.9–8.2 GiB throughout, and latency was flat across all 100 prompts (p95 within 0.1 s of the median).
+
+**Interpretation.**
+
+* Guidance truncation at the last three scales is a 36% latency reduction with no measurable quality cost on held-out prompts: the CLIP interval includes zero and FID-100 is unchanged (177.6 vs 178.4). This is the main speed result.
+* The full pipeline is 4.3× smaller and equally fast, at a small but real quality cost: CLIP −0.012 (−3.7%) and FID-100 +5. The loss is largest for vehicles (−0.034) and people (−0.019), smallest for logos and animals (−0.001, −0.003). Dev20 suggested a smaller CLIP cost (−0.003 to +0.001 for the same components); the 20-prompt set was too small to see it.
+* This run does not separate the HART and text-encoder contributions to the quality loss. On dev20, W4 HART cost −0.004 CLIP and the W3 text encoder looked free; a W4 text encoder (1,203 MiB pipeline) is the safer choice if the loss matters.
+
+**Decision.** Report three points: dense; truncation (speed, free); full pipeline (speed + 4.3× storage, −0.012 CLIP). The eval100 limit for tonight is used; attributing the loss (W4 HART + FP16 text vs FP16 HART + W3 text on eval100) is left for the morning.
+
+[Dense](../samples/eval100/dense/) · [Truncation](../samples/eval100/trunc/) · [Full pipeline](../samples/eval100/full/) · [Log](../samples/eval100.log)
+
+## December 1, 2026 · Overnight 12–14: group size 64, fewer diffusion-head steps, block importance
+
+**Setup.** Dev20 with `--cfg-truncate-last 3 --cfg-truncate-head` unless noted.
+
+* Group size (lab 4 granularity): W4 and W3 with `g=64` and clipping.
+* Diffusion-head steps (catalogue V-c; Lec 17 DDPM sampling): `--diffusion-steps 4` instead of the model's 8.
+* Block importance (`python -m hart.compression.depth`, 4 calibration prompts): mean per-token relative change of the residual stream, ||block(x) − x|| / ||x||, per block and scale.
+
+| Recipe | HART storage | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: | ---: |
+| `w=4,g=128,awq_clip=1` (Overnight 07) | 438 MiB | 0.3286 | 261 | 8.13 |
+| `w=4,g=64,awq_clip=1` | 450 MiB | 0.3370 | 260 | 8.12 |
+| `w=3,g=128,awq_clip=1` (Overnight 07) | 357 MiB | 0.3090 | 267 | 8.13 |
+| `w=3,g=64,awq_clip=1` | 369 MiB | 0.3081 | 264 | 8.12 |
+| `dense` (Overnight 07) | 1,397 MiB | 0.3322 | 241 | 8.14 |
+| `dense` + `--diffusion-steps 4` | 1,397 MiB | 0.3323 | 247 | 7.84 |
+
+Block importance at scales ≥ 36 (smaller = changes the residual stream less): blocks 19 (0.163), 20 (0.186), 23 (0.226), 21 (0.227), 22 (0.247) are the most skippable; blocks 0 (0.571), 1 (0.504), 2 (0.414) and 15 (0.381) the least, consistent with the pruning failure on blocks 0–1.
+
+**Interpretation.** Halving the group size costs 12 MiB; at W4 CLIP rose by 0.008, which is within the spread seen between repeated dev20 runs, and at W3 it changed nothing, so the W3 loss is not a group-granularity problem. Four diffusion-head steps save 0.30 s (−4% on top of truncation) at unchanged CLIP; FID-20 +6 is within noise.
+
+**Decision.** Keep g128 as the default. `--diffusion-steps 4` is a cheap optional extra for the speed setting (7.84 s, −38% vs dense). Gate depth pruning on the late-scale ranking: skip blocks 19; 19 + 20; 19 + 20 + 21 + 23 at scales ≥ 36.
+
+[Group 64](../samples/overnight/13-group64/) · [Diffusion steps](../samples/overnight/14-diffsteps4/) · [Block importance](../samples/overnight/12-block-importance.json) · [Log](../samples/overnight/12-14.log)
+
+## December 1, 2026 · Overnight 15–16: depth pruning at the last scales and KV-cache quantization
+
+**Setup.** Dev20 (gate: first 4 prompts), dense weights, all with `--cfg-truncate-last 3 --cfg-truncate-head` (reference: 8.14 s, CLIP 0.3322, FID-20 241).
+
+* Depth pruning (Lec 4 structured pruning at block granularity; scale-adaptive variant is catalogue N-c, **new**): `--skip-blocks I,J --skip-from-pn 36` makes the listed blocks return their input unchanged at the 36×36, 48×48 and 64×64 scales only (new `hart/compression/depth.py`). Blocks chosen from the late-scale importance ranking of Overnight 12–14.
+* KV-cache quantization (Lec 13 QServe KV4; Lec 15): `--kv-bits N` fake-quantizes the cache after every attention call, asymmetric per (token, head), group 64 (new `kv_quant.py`). Simulation overhead makes these runs slower (9.8 s); their latency is not meaningful. Each scale still attends to its own new keys in FP16 before they are quantized, so this slightly underestimates the error of a real KV kernel.
+
+Gate (4 prompts, dense CLIP 0.3289): skipping block 19 / 19,20 / 19,20,21,23 gave CLIP 0.336 / 0.335 / 0.334 at 7.97 / 7.77 / 7.42 s. All passed.
+
+| Setting (with truncation) | Median s/image | vs dense 12.71 s | Mean CLIP | FID-20 | Mean PSNR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| truncation only (Overnight 07) | 8.14 | −36% | 0.3322 | 241 | 21.3 dB |
+| skip 19,20,21,23 at scales ≥ 36 | **7.43** | **−42%** | **0.3327** | 245 | 20.9 dB |
+| skip 19,20,21,22,23,14 at scales ≥ 36 | 7.08 | −44% | 0.3307 | 249 | 18.8 dB |
+| `--kv-bits 8` | (simulated) | — | 0.3331 | 238 | 15.5 dB |
+| `--kv-bits 4` | (simulated) | — | 0.3234 | 257 | 12.6 dB |
+
+**Interpretation.** Skipping the four least-changing blocks only at the last three scales saves 0.71 s (another −9% of the truncated time) with CLIP unchanged; six blocks start to cost quality (CLIP −0.0015, FID-20 +8) for 0.35 s more. The probe's ranking was right: the most skippable blocks are late in the network, the least skippable are blocks 0–2, which matches the earlier pruning failure. This is the first pruning in the project that buys real speed, because it removes attention as well as FFN work at the scales that dominate.
+
+An 8-bit KV cache is free in quality; 4 bits costs ~0.009 CLIP and +16 FID-20. By count, with truncation the cache holds ~11,800 token-rows × 24 blocks × K and V × 1,536 channels at the last scale, about 1.7 GB in FP16, so KV8 would save roughly 0.9 GB of peak memory with a real kernel (estimate, not measured).
+
+**Decision.** Add `--skip-blocks 19,20,21,23 --skip-from-pn 36` to the speed setting. Report KV8 as a free memory saving that needs a kernel to realize; drop KV4.
+
+[Gate](../samples/overnight/15-depth-gate/) · [Dev20](../samples/overnight/16-depth-kv/) · [Log](../samples/overnight/16-depth-kv.log)
+
+## December 1, 2026 · Overnight 17: the fastest configuration
+
+**Setup.** Every speed method that was free on its own, combined: `--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4`. Dev20, with dense weights and with the compressed pipeline (`w=4,g=128,awq_clip=1` HART, `--text-quant w=4,g=128,awq=1,clip=1,emb=1`).
+
+| Configuration | Pipeline storage | Median s/image | vs dense | Mean CLIP | FID-20 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dense | 4,341 MiB | 12.71 | — | 0.3331 | 238 |
+| fastest, dense weights | 4,341 MiB | **7.13** | **−44%** | 0.3320 | 247 |
+| fastest, W4 HART + W4 text (+ embeddings) | **1,203 MiB** | **7.13** | **−44%** | 0.3329 | 285 |
+
+**Interpretation.** The savings add almost exactly: truncation −4.57 s, block skipping −0.71 s, four head steps −0.30 s, giving 7.13 s. CLIP is unchanged on dev20 with either weight set. FID-20 for the compressed pipeline (285) is the highest seen; across five dev20 runs with W4 HART and different text settings it ranged 249–285 with no consistent ordering, so this is within the noise of a 20-image FID, but it should be checked on eval100 before being reported as free.
+
+**Decision.** Two final operating points for the report: **fast** (7.1 s, −44%, dense weights) and **fast + small** (7.1 s, 1.2 GB, 3.6× smaller). The eval100 runs tonight used the K = 3 truncation setting only; eval100 for these two is a morning item.
+
+[Output](../samples/overnight/17-fastest/) · [Log](../samples/overnight/17-fastest.log)
+
+## December 1, 2026 · Overnight 18: where the time goes in the fastest configuration
+
+**Setup.** `hart.compression.profile_stages` (now accepts the speed flags) on 2 dev prompts with `--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4`, dense weights. Stage pass, synchronized at stage boundaries.
+
+| Stage | Dense (Overnight 02) | Fastest | Change |
+| --- | ---: | ---: | ---: |
+| 64×64 scale | 5.01 s | 2.12 s | −58% |
+| 48×48 scale | 2.24 s | 0.94 s | −58% |
+| 36×36 scale | 1.09 s | 0.47 s | −57% |
+| 27×27 and below (11 scales) | 1.69 s | 1.69 s | 0 |
+| Residual diffusion head | 1.10 s | 0.29 s | −74% |
+| VAE decoder | 1.21 s | 1.15 s | −5% |
+| Total (stage pass) | 12.50 s | 6.82 s | −45% |
+
+**Interpretation.** The three scales that were two thirds of the time are now 52%. The untouched parts are now a large share: the eleven small scales (25%), where kernels are tiny and launch overhead dominates (the 1×1 scale alone takes 0.21 s because it processes the 300 text tokens), and the VAE decoder (17%). Neither responds to pruning or weight quantization; they would need kernel-level work (fusion, graph capture: lab 1 §4.3–4.4), which is out of scope for this branch and overlaps with the Mac inference branch's Metal fusions.
+
+[Profile](../samples/overnight/18-profile-fastest.json) · [Log](../samples/overnight/18-profile-fastest.log)
+
+## December 1, 2026 · Overnight 19: how noisy are dev20 CLIP and FID-20?
+
+**Setup.** Dense recipe on dev20, configuration B with cache clearing, repeated with every manifest seed shifted by 1,000 and by 2,000 (new `--seed-offset` flag). Same prompts, same model, different samples.
+
+| Seeds | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: |
+| manifest (Overnight 01) | 0.3331 | 238.1 | 12.71 |
+| manifest + 1,000 | 0.3349 | 252.7 | 12.69 |
+| manifest + 2,000 | 0.3330 | 245.3 | 12.69 |
+
+**Interpretation.** Sampling alone moves mean CLIP by up to 0.002 and FID-20 by up to 15 on the 20 dev prompts. Every dev20 comparison tonight should be read against this: CLIP differences under ~0.003 and FID-20 differences under ~15 are not evidence of a change. By this standard truncation (K ≤ 3), depth skipping of four blocks, four head steps, KV8, W4 HART and the W3/W4 text encoder were all indistinguishable from dense on dev20, while W3 HART (−0.024 CLIP), KV4 (−0.009), the scale window (−0.010 to −0.014) and 20% FFN pruning (−0.019) were real losses. The eval100 run (Overnight 11) found a real −0.012 for the full pipeline that dev20 could not see, so eval100 remains the test for anything reported as free.
+
+[Output](../samples/overnight/19-seed-noise/) · [Log](../samples/overnight/19-seed-noise.log)
+
+## December 1, 2026 · Overnight 20: stacking the Mac branch's Metal fusions
+
+**Setup.** Catalogue L1-c (lab 1 kernel fusion). New opt-in flags `--mps-experiment fused-rope --fused-rmsnorm` call the Mac inference branch's own `sample_mps.configure_mps_model` (its best exact-output setting, November 29 entry), without changing that file. Fastest configuration from Overnight 17 (dense weights, truncation K = 3 + head, skip 19,20,21,23 at scales ≥ 36, four head steps), dev20, compared pixel by pixel with the unfused Overnight 17 images.
+
+| Configuration | Median s/image | vs dense 12.71 s | Images identical to unfused |
+| --- | ---: | ---: | ---: |
+| fastest, unfused (Overnight 17) | 7.13 | −44% | — |
+| fastest + `--mps-experiment fused-rope --fused-rmsnorm` | **6.69** | **−47%** | **20 / 20** |
+
+**Interpretation.** The fusions save 0.44 s per image on top of this branch's optimizations (0.35 s on the M3 Max dense baseline in the Mac branch's log) and stay exact, so the two branches' optimizations are independent and additive: truncation, block skipping and head steps change what is computed; the fusions change how it is computed. The hooks in `hart/compression/` work unchanged with the fused attention path.
+
+**Decision.** Use the fusions in the final fast configurations.
+
+[Output](../samples/overnight/20-fused/) · [Log](../samples/overnight/20-fused.log)
+
+## December 1, 2026 · Overnight 21–22: final fast + small configuration, and a last-scale-only skip
+
+**Setup.** Dev20. Overnight 21: `w=4,g=128,awq_clip=1` HART, `--text-quant w=4,g=128,awq=1,clip=1,emb=1`, truncation K = 3 + head, skip 19,20,21,23 at scales ≥ 36, four head steps, Mac branch fusions. Overnight 22 (4-prompt gate): dense weights, same speed flags but skipping six blocks (19,20,21,22,23,14) at the 64×64 scale only.
+
+| Configuration | Pipeline storage | Median s/image | vs dense | Mean CLIP | FID-20 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dense | 4,341 MiB | 12.71 | — | 0.3331 | 238 |
+| fast (Overnight 20, dense weights) | 4,341 MiB | 6.69 | −47% | 0.3320 | 247 |
+| **fast + small** | **1,203 MiB** | **6.69** | **−47%** | 0.3329 | 285 |
+| skip 6 blocks at 64×64 only (4 prompts) | 4,341 MiB | 6.74 | −47% | 0.3332 (4 prompts) | — |
+
+**Interpretation.** The fast + small configuration reproduces Overnight 17's quality exactly (the fusions are exact), at 6.69 s and 3.6× less storage. Skipping six blocks only at the last scale is no faster than skipping four from 36×36 on, so the four-block setting stays.
+
+[Final small](../samples/overnight/21-final-small/) · [Gate](../samples/overnight/22-skip64-gate/) · [Log](../samples/overnight/21-22.log)
+
+## December 1, 2026 · Overnight 23: which component costs the full pipeline its CLIP?
+
+**Setup.** On eval100 the full pipeline (W4 HART + W3 text) lost 0.012 CLIP, which single-seed dev20 runs did not show. To attribute it without using more eval100 runs, each component was run alone on dev20 with three seed sets (manifest, +1,000, +2,000; 60 paired images per configuration), all with `--cfg-truncate-last 3 --cfg-truncate-head` and the exact Mac branch fusions. Paired differences are per prompt and seed against dense with the same flags; intervals are a 5,000-sample bootstrap.
+
+| Configuration | ΔCLIP vs dense [95% CI], 60 images | Mean CLIP per seed set | FID-20 per seed set | Median s/image |
+| --- | ---: | --- | --- | ---: |
+| dense | — | 0.3322 / 0.3338 / 0.3310 | 241 / 251 / 247 | 7.62 |
+| `w=4,g=128,awq_clip=1` HART, FP16 text | −0.0050 [−0.0111, +0.0007] | 0.3286 / 0.3250 / 0.3283 | 261 / 262 / 267 | 7.62 |
+| FP16 HART, `--text-quant w=3,g=128,awq=1,clip=1,emb=1` | −0.0064 [−0.0121, −0.0008] | 0.3260 / 0.3249 / 0.3268 | 254 / 243 / 266 | 7.63 |
+
+**Interpretation.** The two components contribute about equally, and their sum (−0.011) matches the eval100 loss of the combination (−0.012), so the costs add. The W3 text encoder looked free on a single dev20 seed set (Overnight 09) but costs CLIP on 60 images; W4 HART is the one that raises FID-20 consistently (+16 on average, beyond the ±7 seed spread). With truncation and the fusions, dense weights run at 7.62 s.
+
+**Decision.** Test a W4 text encoder (with embeddings) the same way; if it is free, the recommended small configuration becomes W4 HART + W4 text (1,203 MiB) with an expected cost of about −0.005 CLIP.
+
+[Output](../samples/overnight/23-attribution/) · [Log](../samples/overnight/23-attribution.log)
+
+## December 1, 2026 · Overnight 24: is a W4 text encoder free?
+
+**Setup.** As Overnight 23: FP16 HART with `--text-quant w=4,g=128,awq=1,clip=1,emb=1`, dev20 × 3 seed sets, paired against the same dense runs.
+
+| Text encoder (FP16 HART) | Text storage | ΔCLIP vs dense [95% CI], 60 images | FID-20 per seed set |
+| --- | ---: | ---: | --- |
+| FP16 | 2,944 MiB | — | 241 / 251 / 247 |
+| W3 + clip + embeddings (Overnight 23) | 581 MiB | −0.0064 [−0.0121, −0.0008] | 254 / 243 / 266 |
+| **W4 + clip + embeddings** | **765 MiB** | −0.0044 [−0.0096, +0.0009] | **240 / 247 / 240** |
+
+**Interpretation.** At W4 the text encoder's CLIP change is not distinguishable from zero on 60 images and FID-20 matches dense; W3 saves another 184 MiB at a measurable cost. The recommended small configuration is therefore W4 HART + W4 text (1,203 MiB pipeline), with an expected cost near −0.005 CLIP and the FID-20 rise that comes from W4 HART.
+
+[Output](../samples/overnight/23-attribution/) · [Log](../samples/overnight/23-attribution-w4.log)
+
+## December 1, 2026 · Overnight 25: W4 HART with group size 64
+
+**Setup.** As Overnight 23: `w=4,g=64,awq_clip=1` HART, FP16 text, dev20 × 3 seed sets, paired against the same dense runs (truncation K = 3 + head, fusions).
+
+| HART (FP16 text) | HART storage | ΔCLIP vs dense [95% CI], 60 images | FID-20 per seed set |
+| --- | ---: | ---: | --- |
+| FP16 | 1,397 MiB | — | 241 / 251 / 247 |
+| `w=4,g=128,awq_clip=1` (Overnight 23) | 438 MiB | −0.0050 [−0.0111, +0.0007] | 261 / 262 / 267 |
+| **`w=4,g=64,awq_clip=1`** | **450 MiB** | **−0.0008 [−0.0055, +0.0041]** | 260 / 250 / 263 |
+
+**Interpretation.** Halving the group size removes most of W4 HART's CLIP cost for 12 MiB (one single-seed run in Overnight 12–14 had hinted at this, within noise). FID-20 stays about 11 above dense on average, so W4 HART still changes the image distribution slightly even when prompt alignment is preserved.
+
+**Decision.** Recommended small configuration: `w=4,g=64,awq_clip=1` HART + `--text-quant w=4,g=128,awq=1,clip=1,emb=1` = 450 + 765 = **1,215 MiB** (3.6× smaller), expected ΔCLIP ≈ −0.005 (sum of components) and FID about +10. Needs eval100 confirmation.
+
+[Output](../samples/overnight/23-attribution/) · [Log](../samples/overnight/23-attribution-g64.log)
+
+## December 1, 2026 · Overnight 26: are the extra speed flags free?
+
+**Setup.** Dense weights, dev20 × 3 seed sets, `--skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4` added on top of truncation (K = 3 + head) and the fusions, paired against the Overnight 23 dense runs that have truncation and fusions only.
+
+| Configuration | Median s/image | ΔCLIP vs truncation only [95% CI], 60 images | FID-20 per seed set |
+| --- | ---: | ---: | --- |
+| truncation + fusions (Overnight 23 dense) | 7.62 | — | 241 / 251 / 247 |
+| + skip 4 blocks at scales ≥ 36 + 4 head steps | **6.69** | −0.0006 [−0.0026, +0.0014] | 247 / 249 / 246 |
+
+**Interpretation.** The two extra speed methods cost nothing measurable on 60 paired images (interval within ±0.003, FID-20 inside the seed spread) and save 0.93 s. With the eval100 result for truncation (Overnight 11), the fast configuration's quality is supported on both sets, but its own eval100 run is still to do.
+
+[Output](../samples/overnight/23-attribution/) · [Log](../samples/overnight/23-attribution-fastest.log)
+
+## December 1, 2026 · Morning: eval100 for the fast and fast + small configurations
+
+**Setup.** Same as Overnight 11: the 100 held-out prompts with the same seeds, calibration and per-image cache clearing, M2 Pro 16 GiB. Both configurations use `--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4 --mps-experiment fused-rope --fused-rmsnorm`. Per-image CLIP was rescored for all five eval100 runs with the same CLIP ViT-B/32 (`samples/eval100/per-image-clip.json`). The paired intervals are a 5,000-sample bootstrap over prompts, and the truncation and full-pipeline rows reproduce Overnight 11 exactly.
+
+| Configuration | HART | Text encoder | Pipeline | Median s/image | Mean CLIP | Paired ΔCLIP vs dense [95% CI] | FID-100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dense` | 1,397 MiB | 2,944 MiB | 4,341 MiB | 12.72 | 0.3243 | — | 178.4 |
+| truncation only (Overnight 11) | 1,397 MiB | 2,944 MiB | 4,341 MiB | 8.12 | 0.3227 | −0.0016 [−0.0033, +0.0002] | 177.6 |
+| W4 g128 HART + W3 text (Overnight 11) | 438 MiB | 581 MiB | 1,019 MiB | 8.13 | 0.3124 | −0.0119 [−0.0179, −0.0065] | 183.3 |
+| **fast**: recipe `dense` | 1,397 MiB | 2,944 MiB | 4,341 MiB | **6.71 (−47%)** | 0.3223 | −0.0019 [−0.0039, +0.0001] | **174.9** |
+| **fast + small**: `w=4,g=64,awq_clip=1` + `--text-quant w=4,g=128,awq=1,clip=1,emb=1` | 450 MiB | 765 MiB | **1,215 MiB (3.6×)** | **6.74 (−47%)** | 0.3200 | −0.0043 [−0.0089, +0.0002] | 179.9 |
+
+Peak sampled driver memory was 7.3–8.1 GiB in both runs. The fast run's p95 latency was 6.75 s. In fast + small, images 62–72 took 17–43 s while the laptop lid was closed, with swap steady at about 2.7 GiB. The median is unaffected, but the p95 (26.9 s) is not meaningful.
+
+**Interpretation.**
+
+* **Fast** confirms the dev20 result on held-out prompts. It is 47% faster than dense, its CLIP interval includes zero, and FID-100 is lower than dense (174.9 vs 178.4, within noise). The extra methods on top of truncation (block skipping, 4 head steps, fusions) cost −0.0003 CLIP against truncation alone and save 1.41 s.
+* **Fast + small** gets the expected quality cost. The dev20 estimate was −0.005, and eval100 gives −0.0043, an interval that just touches zero. FID is +1.5 against dense. That is a third of the loss of last night's 1,019 MiB pipeline (−0.0119, +4.9 FID) for 196 MiB more storage. Vehicles lose the most (−0.018), followed by landscape and people (−0.010 each).
+
+**Decision.** Report four operating points: dense, fast (6.7 s, free), fast + small (6.7 s, 3.6× smaller, −0.004 CLIP), and the 1,019 MiB pipeline as the smallest point (4.3×, −0.012 CLIP).
+
+[Fast](../samples/eval100/fast/) · [Fast + small](../samples/eval100/fast-small/) · [Per-image CLIP](../samples/eval100/per-image-clip.json) · [Log](../samples/eval100-morning.log)
+
+**For the M3 Max.** `bash evaluation/run_compression_eval100.sh --output-dir …` reruns dense, fast, fast-small and smallest. Each configuration runs in its own process, then the script writes the paired comparison (`evaluation/compare_compression_runs.py`). It records the chip, revision and power source, and keeps the Mac awake. A 2-prompt smoke test of all four configurations passed on the M2 Pro in 8 minutes. The M2 Pro results, with the per-run JSON, the table and the image grids, are copied into [results/compression-eval100-m2pro](results/compression-eval100-m2pro/README.md) so the links work without `samples/`.
