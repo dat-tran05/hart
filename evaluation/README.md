@@ -4,6 +4,10 @@ These tools implement the first three deployment-evaluation gates: smoke correct
 
 Run these commands from the repository root on an Apple Silicon Mac.
 
+## Optimized MPS inference
+
+Pass `--optimized` to `evaluation/run_mjhq_performance_evaluation.sh` to run only the optimized batch-one FP16 configuration with non-EMA weights. Use `--model-modes baseline,optimized` for a comparison on the same prompts and seeds. Both selectors also work with `python -m evaluation.profile_mps_matrix`. [Example command and measured results](../docs/results/optimized/README.md)
+
 ## One-command pre-optimization suite
 
 To collect the complete pre-optimization MPS baseline, use the Bash runner. It
