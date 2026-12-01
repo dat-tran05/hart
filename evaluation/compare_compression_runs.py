@@ -20,13 +20,31 @@ from pathlib import Path
 from statistics import mean, median
 
 
-def load(path: Path) -> dict:
+def load_one(path: Path) -> dict:
     data = json.loads((path / "results.json").read_text())
     clip = {row["id"]: row["cosine"] for row in data["report"].get("quality", {}).get("clip_samples", [])}
     if not clip:
         raise SystemExit(f"{path}: no per-image CLIP scores (run compression_eval with --clip)")
     return {"summary": data["summary"], "rows": {r["id"]: r for r in data["rows"]}, "clip": clip,
             "text": data["report"].get("text_encoder") or {}}
+
+
+def load(paths: str) -> dict:
+    """One run, or several comma-separated runs (e.g. seed sets) pooled in the order given.
+
+    Pooled runs are paired by (position, prompt ID), so the baseline must list its seed sets
+    in the same order. FID is averaged over the runs.
+    """
+    parts = [load_one(Path(p)) for p in paths.split(",")]
+    if len(parts) == 1:
+        return parts[0]
+    merged = {"summary": dict(parts[0]["summary"]), "rows": {}, "clip": {}, "text": parts[0]["text"]}
+    for k, part in enumerate(parts):
+        merged["rows"].update({f"{k}:{i}": r for i, r in part["rows"].items()})
+        merged["clip"].update({f"{k}:{i}": c for i, c in part["clip"].items()})
+    fids = [p["summary"].get("generation_fid") for p in parts]
+    merged["summary"]["generation_fid"] = mean(fids) if all(f is not None for f in fids) else None
+    return merged
 
 
 def percentile(values: list[float], q: float) -> float:
@@ -44,7 +62,8 @@ def bootstrap(diffs: list[float], samples: int, seed: int) -> tuple[float, float
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run", action="append", required=True, metavar="NAME=DIR",
-                        help="a recipe directory containing results.json; repeat for each configuration")
+                        help="a recipe directory containing results.json (or several, comma-separated, "
+                             "to pool seed sets); repeat for each configuration")
     parser.add_argument("--baseline", default="dense", help="NAME of the reference run [dense]")
     parser.add_argument("--output", type=Path, required=True, help="writes OUTPUT.md and OUTPUT.json")
     parser.add_argument("--bootstrap", type=int, default=5000)
@@ -54,7 +73,7 @@ def main() -> int:
     runs = {}
     for item in args.run:
         name, _, path = item.partition("=")
-        runs[name] = load(Path(path))
+        runs[name] = load(path)
     if args.baseline not in runs:
         raise SystemExit(f"--baseline {args.baseline!r} is not one of the --run names")
     base = runs[args.baseline]

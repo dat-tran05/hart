@@ -120,3 +120,128 @@ def awq_quantize_(linear: nn.Linear, n_bit: int, group: int, mean_abs: torch.Ten
             candidate = clipped
     linear.weight.copy_(candidate.to(linear.weight.dtype))
     return result
+
+
+def awq_scales(mean_abs: torch.Tensor, alpha: float) -> torch.Tensor:
+    """AWQ per-input-channel scale s = mean|x|^alpha, normalized as in awq_quantize_."""
+    s = mean_abs.float().clamp(min=1e-5).pow(alpha)
+    return s / (s.max() * s.min()).sqrt()
+
+
+@torch.no_grad()
+def awq_search_alpha(weight: torch.Tensor, mean_abs: torch.Tensor, samples: torch.Tensor, n_bit: int,
+                     group: int, n_grid: int = 20) -> float:
+    """AWQ's exponent search alone (round-to-nearest error on the calibration rows)."""
+    weight = weight.float()
+    x = samples.to(weight.device, torch.float32)
+    reference = x @ weight.T
+    best = (float("inf"), 0.0)
+    for step in range(n_grid):
+        s = awq_scales(mean_abs.to(weight.device), step / n_grid).view(1, -1)
+        error = (x @ (pseudo_quantize_tensor(weight * s, n_bit, group) / s).T - reference).pow(2).mean().item()
+        if error < best[0]:
+            best = (error, step / n_grid)
+    return best[1]
+
+
+def _group_params(w: torch.Tensor, n_bit: int, weight_h: torch.Tensor | None, clip_search: bool,
+                  n_grid: int = 20, max_shrink: float = 0.5) -> tuple[torch.Tensor, torch.Tensor]:
+    """Asymmetric scale and zero per row of one group ``w`` [out, g]; optional clip-ratio search
+    minimizing the H-diagonal-weighted rounding error (GPTQ's 'mse' quantizer)."""
+    max_int = 2 ** n_bit - 1
+    hi, lo = w.amax(dim=1, keepdim=True), w.amin(dim=1, keepdim=True)
+
+    def params(r):
+        scale = ((hi - lo) * r).clamp(min=1e-5) / max_int
+        return scale, (-torch.round(lo * r / scale)).clamp(0, max_int)
+
+    best_scale, best_zero = params(1.0)
+    if not clip_search:
+        return best_scale, best_zero
+    weights = weight_h.view(1, -1) if weight_h is not None else 1.0
+    best_err = torch.full_like(hi, float("inf"))
+    for step in range(int(max_shrink * n_grid) + 1):
+        scale, zero = params(1 - step / n_grid)
+        q = (torch.clamp(torch.round(w / scale) + zero, 0, max_int) - zero) * scale
+        err = ((w - q).pow(2) * weights).sum(1, keepdim=True)
+        better = err < best_err
+        best_err = torch.where(better, err, best_err)
+        best_scale = torch.where(better, scale, best_scale)
+        best_zero = torch.where(better, zero, best_zero)
+    return best_scale, best_zero
+
+
+@torch.no_grad()
+def gptq_quantize_weight(weight: torch.Tensor, hessian: torch.Tensor, n_bit: int, group: int,
+                         damp: float = 0.01, block: int = 128, clip_search: bool = False) -> torch.Tensor:
+    """GPTQ (Frantar et al., ICLR 2023; Lec 13): quantize one column at a time and spread its rounding
+    error over the not-yet-quantized columns through the inverse Hessian H = X^T X, so the layer
+    output X W^T (rather than the weights themselves) stays close.
+
+    Group-wise asymmetric quantization with the same storage as ``pseudo_quantize_tensor``: each
+    group's scale and zero are fixed when the group is reached, from the error-updated weights.
+    Runs on the CPU in FP32. Returns the dequantized weight, same shape and device as ``weight``.
+    """
+    device, dtype = weight.device, weight.dtype
+    W = weight.detach().float().cpu().clone()
+    H = hessian.detach().float().cpu().clone()
+    columns = W.shape[1]
+    g = group if group > 0 else columns
+    if columns % g:
+        raise ValueError(f"input dim {columns} is not divisible by group size {g}")
+    block = max(g, block - block % g) if block >= g else g
+    dead = torch.diag(H) == 0
+    H[dead, dead] = 1
+    W[:, dead] = 0
+    H.diagonal().add_(damp * torch.diag(H).mean())
+    h_diag = torch.diag(H).clone()
+    Hinv = torch.linalg.cholesky(torch.cholesky_inverse(torch.linalg.cholesky(H)), upper=True)
+    del H
+    max_int = 2 ** n_bit - 1
+    Q = torch.zeros_like(W)
+    for i1 in range(0, columns, block):
+        i2 = min(i1 + block, columns)
+        W1, Hinv1 = W[:, i1:i2].clone(), Hinv[i1:i2, i1:i2]
+        E1 = torch.zeros_like(W1)
+        for i in range(i2 - i1):
+            if i % g == 0:
+                scale, zero = _group_params(W1[:, i:i + g], n_bit, h_diag[i1 + i:i1 + i + g], clip_search)
+                scale, zero = scale.squeeze(1), zero.squeeze(1)
+            w = W1[:, i]
+            q = (torch.clamp(torch.round(w / scale) + zero, 0, max_int) - zero) * scale
+            Q[:, i1 + i] = q
+            err = (w - q) / Hinv1[i, i]
+            W1[:, i:] -= err.unsqueeze(1) * Hinv1[i, i:].unsqueeze(0)
+            E1[:, i] = err
+        W[:, i2:] -= E1 @ Hinv[i1:i2, i2:]
+    return Q.to(device, dtype)
+
+
+@torch.no_grad()
+def gptq_quantize_(linear: nn.Linear, hessian: torch.Tensor, n_bit: int, group: int,
+                   mean_abs: torch.Tensor | None = None, samples: torch.Tensor | None = None,
+                   clip: bool = False, damp: float = 0.01) -> dict:
+    """GPTQ for one Linear, optionally after AWQ scaling (``mean_abs`` and ``samples`` given).
+
+    With AWQ scales s the layer computes (x / s)(W s)^T, so GPTQ runs on W s with the
+    Hessian of x / s, i.e. H / (s s^T), and the result is divided by s again.
+    Reports the relative output error on ``samples`` next to plain RTN, when given.
+    """
+    weight = linear.weight.float()
+    alpha = 0.0
+    s = torch.ones(weight.shape[1], device=weight.device)
+    if mean_abs is not None and samples is not None:
+        alpha = awq_search_alpha(weight, mean_abs, samples, n_bit, group)
+        s = awq_scales(mean_abs.to(weight.device), alpha)
+    h = hessian.to(weight.device, torch.float32) / (s.view(-1, 1) * s.view(1, -1))
+    q = gptq_quantize_weight(weight * s.view(1, -1), h, n_bit, group, damp=damp, clip_search=clip) / s.view(1, -1)
+    result = {"alpha": alpha}
+    if samples is not None:
+        x = samples.to(weight.device, torch.float32)
+        reference = x @ weight.T
+        power = max(reference.pow(2).mean().item(), 1e-12)
+        result["relative_error"] = (x @ q.T - reference).pow(2).mean().item() / power
+        result["rtn_relative_error"] = (x @ pseudo_quantize_tensor(weight, n_bit, group).T - reference
+                                        ).pow(2).mean().item() / power
+    linear.weight.copy_(q.to(linear.weight.dtype))
+    return result

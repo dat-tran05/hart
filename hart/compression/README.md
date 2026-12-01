@@ -42,6 +42,7 @@ Defaults are in brackets; the default means "off".
 | `awq` | `1` = AWQ scale search, `0` = plain round-to-nearest | `1` (only acts when `w<16`) | lab 4 |
 | `bits` | JSON file `{"layer name": bits}` overriding `w` per layer (mixed precision); `16` keeps a layer FP16. Layer names as in `hart.compression.calibration.target_layers` | `""` | Lec 6 HAQ |
 | `awq_clip` | `1` = after AWQ scaling, search a clipping ratio per (output row, group) that minimizes output error; kept only if it lowers the layer's error | `0` | Lec 13 AWQ (step omitted in lab 4) |
+| `gptq` | `1` = GPTQ error compensation instead of rounding each weight on its own (on the AWQ-scaled weights when `awq=1`; `awq_clip=1` adds its clip search). Needs a calibration file made with `python -m hart.compression.calibrate --hessian --output checkpoints/calibration/calib20-hessian.pt` (2.6 GB, about 20 min on 16 GiB) | `0` | Lec 13 GPTQ |
 | `q_scope` | `blocks`, or `all` to also quantize the diffusion-head MLPs | `blocks` | lab 4 |
 
 Keys that only refine another technique (`ffn_crit`, `ffn_comp`, `g`, `awq`, ...)
@@ -63,7 +64,7 @@ the others change the sampling or the text encoder and are marked as such.
 | Guidance truncation: no CFG at the last K scales (changes the images; see `guidance.py`) | off (`--cfg-truncate-last 0`) | `--cfg-truncate-last 0` |
 | With guidance truncation, also run the residual diffusion head on the conditional half only | off | omit `--cfg-truncate-head` |
 | Residual diffusion head sampling steps (model default 8; fewer steps changes the images) | `--diffusion-steps 0` (default) | `--diffusion-steps 0` |
-| Quantize the Qwen text encoder's Linears (and optionally embeddings), e.g. `--text-quant w=4,g=128,awq=1,clip=1`; AWQ calibrates on `--text-calibration` prompts (changes the images) | off | omit `--text-quant` |
+| Quantize the Qwen text encoder's Linears (and optionally embeddings), e.g. `--text-quant w=4,g=128,awq=1,clip=1`; add `gptq=1` for sequential layer-by-layer GPTQ; AWQ calibrates on `--text-calibration` prompts (changes the images) | off | omit `--text-quant` |
 | Depth pruning: skip transformer blocks `--skip-blocks I,J`, only at scales with patch size ≥ `--skip-from-pn` (changes the images; `depth.py`, which also ranks blocks with `python -m hart.compression.depth`) | off | omit `--skip-blocks` |
 | Simulated N-bit KV cache, asymmetric per (token, head), `--kv-bits 8` or `4` (changes the images; `kv_quant.py`) | off (`--kv-bits 0`) | `--kv-bits 0` |
 | Scale-window attention: from scale size `--attn-window-min-pn` (36) on, keep only text, `--attn-sink-scales` first scales and the previous W scales in the KV cache (changes the images; see `attention_window.py`) | off (`--attn-window 0`) | `--attn-window 0` |

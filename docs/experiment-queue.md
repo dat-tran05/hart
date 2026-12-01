@@ -39,6 +39,8 @@ _(written at the end of each overnight run)_
 2. Commit tonight's work. New, all off by default and documented in [hart/compression/README.md](../hart/compression/README.md): `guidance.py`, `depth.py`, `attention_window.py`, `kv_quant.py`, `text_encoder.py`, `profile_stages.py`, AWQ clipping (`awq_clip`), `bits`, `ffn_refit`, and eval flags (`--cfg-truncate-last/-head`, `--skip-blocks`, `--diffusion-steps`, `--text-quant`, `--kv-bits`, `--attn-window`, `--mps-experiment`, `--seed-offset`, `--empty-cache-between-images`).
 3. Copy the key result files into `docs/results/` if others should be able to follow the log links (`samples/` is gitignored).
 
+**Update (December 1, afternoon).** GPTQ (recipe key `gptq=1`, text spec `gptq=1`) helped on dev20 × 3 seed sets: W4 HART went from −0.0050 to −0.0015 CLIP and W3 HART from −0.025 to −0.014. On eval100, though, the GPTQ smallest pipeline was no better than AWQ + clip (−0.0125 against −0.0119; paired difference −0.0007 [−0.006, +0.005]). It cuts layer error on the calibration rows but does not generalize beyond the 20 calibration prompts. The reported configurations are unchanged. See the log entries "GPTQ error compensation" and "GPTQ on eval100".
+
 **Images:** `samples/overnight/grid-speed-quant.jpg` (dev20) and `samples/eval100/grid-eval100.jpg` (eval100).
 
 ## Scope

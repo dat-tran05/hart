@@ -846,3 +846,56 @@ Peak sampled driver memory was 7.3–8.1 GiB in both runs. The fast run's p95 la
 [Fast](../samples/eval100/fast/) · [Fast + small](../samples/eval100/fast-small/) · [Per-image CLIP](../samples/eval100/per-image-clip.json) · [Log](../samples/eval100-morning.log)
 
 **For the M3 Max.** `bash evaluation/run_compression_eval100.sh --output-dir …` reruns dense, fast, fast-small and smallest. Each configuration runs in its own process, then the script writes the paired comparison (`evaluation/compare_compression_runs.py`). It records the chip, revision and power source, and keeps the Mac awake. A 2-prompt smoke test of all four configurations passed on the M2 Pro in 8 minutes. The M2 Pro results, with the per-run JSON, the table and the image grids, are copied into [results/compression-eval100-m2pro](results/compression-eval100-m2pro/README.md) so the links work without `samples/`.
+
+## December 1, 2026 · GPTQ error compensation for HART and the text encoder
+
+**Method.** GPTQ (Frantar et al., ICLR 2023; Lec 13) quantizes one input column at a time. It spreads each column's rounding error over the columns not yet quantized, using the inverse of the input Hessian H = XᵀX, so the layer's output stays close rather than each weight. The implementation is `gptq_quantize_weight` in `hart/compression/quantization.py`. It uses the same group-wise asymmetric format and storage as the AWQ runs (w + 20/g bits). Each group's scale and zero are fixed when GPTQ reaches that group, from the error-updated weights. Damping is 1% of the mean diagonal, and the blocks are 128 columns. With `awq=1`, GPTQ runs on the AWQ-scaled weights with H / (s sᵀ). With `awq_clip=1`, each group's clip ratio is searched to minimize the H-diagonal-weighted rounding error. Two checks on a synthetic layer: with H = I the result equals round-to-nearest exactly, and at W3 GPTQ cut held-out output error from 0.046 to 0.011.
+
+* **HART:** `calibrate --hessian` accumulates XᵀX for every block input over the 20 calibration prompts. That's a 2.57 GB file, and calibration took 20 minutes because the 2.3 GB of Hessians on the GPU pushed the 16 GiB Mac into swap. Recipe key `gptq=1`.
+* **Text encoder:** `--text-quant …,gptq=1`. This version is sequential, as in the paper: one decoder layer at a time, re-encoding the calibration prompts through the already-quantized earlier layers. It adds about 1 minute.
+
+**Setup.** Same as Overnight 23: dev20 with three seed sets (60 paired images per configuration), `--cfg-truncate-last 3 --cfg-truncate-head` and the Mac branch fusions, paired against Overnight 23's dense runs. The AWQ rows for W4 HART and the W3 text encoder are Overnight 23's runs. W3 HART with AWQ + clip was rerun here on three seed sets. Pooled with `python -m evaluation.compare_compression_runs`, with comma-separated seed sets. Default check: with every option off, 2 dev20 prompts reproduced the Overnight 01 dense images pixel for pixel.
+
+| Configuration | HART / text storage | ΔCLIP vs dense [95% CI], 60 images | Mean CLIP per seed set | FID-20 (mean of 3) | Worst category |
+| --- | ---: | ---: | --- | ---: | --- |
+| dense | 1,397 / 2,944 MiB | — | 0.3322 / 0.3338 / 0.3310 | 246 | — |
+| W4 g128 HART, AWQ + clip | 438 MiB | −0.0050 [−0.0110, +0.0008] | 0.3286 / 0.3250 / 0.3283 | 264 | fashion −0.033 |
+| **W4 g128 HART, AWQ + clip + GPTQ** | 438 MiB | **−0.0015 [−0.0064, +0.0032]** | 0.3324 / 0.3280 / 0.3321 | 258 | art −0.017 |
+| W3 g128 HART, AWQ + clip | 357 MiB | −0.0251 [−0.0310, −0.0190] | 0.3090 / 0.3046 / 0.3081 | 283 | fashion −0.043 |
+| **W3 g128 HART, AWQ + clip + GPTQ** | 357 MiB | **−0.0139 [−0.0202, −0.0075]** | 0.3238 / 0.3190 / 0.3125 | 257 | logo −0.027 |
+| W3 text encoder (with embeddings), AWQ + clip | 581 MiB | −0.0064 [−0.0119, −0.0008] | 0.3260 / 0.3249 / 0.3268 | 254 | fashion −0.017 |
+| W3 text encoder, AWQ + clip + GPTQ (sequential) | 581 MiB | −0.0054 [−0.0104, −0.0005] | — | 254 | fashion −0.020 |
+
+Latency is unchanged (7.6–7.7 s/image), since quantization is simulated and GPTQ only changes the stored values.
+
+**Interpretation.**
+
+* **HART:** GPTQ is the strongest quantizer tried. At W4 it removes most of AWQ + clip's loss (−0.0050 → −0.0015, an interval centered near zero), and FID-20 drops from 264 to 258. That is as good as W4 with groups of 64 (−0.0008 in Overnight 25) while 12 MiB smaller. At W3 it halves the CLIP loss (−0.025 → −0.014) and removes the FID penalty (283 → 257). W3 HART is still a real loss, but it is now in the same range as the 1,019 MiB pipeline was.
+* **Text encoder:** GPTQ makes no clear difference at W3 (−0.0064 → −0.0054, overlapping intervals). Qwen's activations have a few very large outlier channels, which AWQ's scaling already handles, and the 20 calibration prompts give only about 6,000 rows per layer for an 8,960-dimensional down projection, so the Hessian is poorly estimated there.
+* **Expected pipelines, assuming the costs add as in Overnight 23:** W4 GPTQ HART + W3 GPTQ text is 1,019 MiB at about −0.007 CLIP, compared with −0.012 measured on eval100 for the current smallest configuration. W4 GPTQ HART + W4 text is 1,203 MiB at about −0.006.
+
+**Decision.** Use GPTQ for HART weights in the small configurations. Keep GPTQ for the text encoder as an option; it is cheap but not shown to help. Next: confirm a GPTQ "smallest" (W4 GPTQ HART + W3 GPTQ text, 1,019 MiB) on eval100. The M3 Max script still runs the AWQ versions, because GPTQ needs the 2.57 GB Hessian calibration file.
+
+[Output](../samples/gptq/) · [Comparison](../samples/gptq/comparison.md) · [Log](../samples/gptq/runs.log) · [Calibration log](../samples/gptq/calibrate.log)
+
+## December 1, 2026 · GPTQ on eval100: no gain for the smallest pipeline
+
+**Setup.** Same as Overnight 11's smallest configuration (`w=4,g=128,awq_clip=1` HART, `--text-quant w=3,g=128,awq=1,clip=1,emb=1`, `--cfg-truncate-last 3 --cfg-truncate-head`), with `gptq=1` added to both the HART recipe and the text spec, and `--calibration checkpoints/calibration/calib20-hessian.pt`. The 100 held-out prompts, with the same seeds, paired against the eval100 dense run.
+
+| Configuration | Pipeline | Median s/image | Mean CLIP | Paired ΔCLIP vs dense [95% CI] | FID-100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| dense | 4,341 MiB | 12.72 | 0.3243 | — | 178.4 |
+| smallest, AWQ + clip (Overnight 11) | 1,019 MiB | 8.13 | 0.3124 | −0.0119 [−0.0178, −0.0063] | 183.3 |
+| **smallest, AWQ + clip + GPTQ** | 1,019 MiB | 8.15 | 0.3117 | −0.0125 [−0.0182, −0.0074] | 182.6 |
+
+Directly paired, GPTQ against AWQ + clip is −0.0007 [−0.0060, +0.0045]. By category, GPTQ was better for landscape (−0.013 against −0.022) and fashion, and worse for art (−0.021 against −0.006) and logos (−0.015 against −0.001).
+
+**Interpretation.**
+
+* **The dev20 prediction failed.** Dev20 predicted about −0.007, but eval100 shows no gain at all. The W4 HART improvement on dev20 (−0.0050 → −0.0015) had overlapping intervals, so it was within noise. This repeats Overnight 11's lesson: only eval100 is conclusive for differences under about 0.005.
+* **GPTQ's layer-level gains don't reach the images.** Mean relative output error per layer was 2.6× lower for HART (0.0032 → 0.0012) and 6× lower for the text encoder (0.018 → 0.003), with no change in image quality. Those errors are measured on calibration rows that also went into GPTQ's Hessian, so GPTQ fits the 20 calibration prompts' activations closely without generalizing beyond them. With 20 prompts the Hessians are a narrow sample, especially the 4,096- and 8,960-wide down projections. More, and more varied, calibration prompts would be the fair next test. A held-out layer error, like the one the refit used, would show whether that helps before spending image runs.
+* **The W3 HART improvement from dev20 (−0.025 → −0.014) has non-overlapping intervals and is the robust part of the GPTQ result.** It was not tested on eval100.
+
+**Decision.** Keep `gptq` as an option, documented and off by default. The reported configurations stay as they are: fast, fast-small, and the AWQ smallest. Use GPTQ only for a W3 HART point, if one is ever reported.
+
+[Output](../samples/eval100/smallest-gptq/) · [Comparison](../samples/eval100/comparison.md) · [Log](../samples/eval100-gptq.log)

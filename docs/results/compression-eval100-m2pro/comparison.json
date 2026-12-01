@@ -107,6 +107,43 @@
    "mps_experiment": null
   }
  },
+ "smallest-gptq": {
+  "prompts": 100,
+  "hart_storage_mib": 437.5968017578125,
+  "text_storage_mib": 581.051025390625,
+  "pipeline_storage_mib": 1018.6478271484375,
+  "median_s": 8.147737958235666,
+  "p95_s": 8.403374374844134,
+  "max_peak_driver_gib": 8.27935791015625,
+  "mean_clip": 0.31173079788684843,
+  "delta_clip": -0.012538288980722427,
+  "delta_clip_ci95": [
+   -0.018240431696176528,
+   -0.007421312481164932
+  ],
+  "delta_clip_by_category": {
+   "animals": 0.0006636738777160645,
+   "art": -0.021197432279586793,
+   "fashion": -0.004038874804973602,
+   "food": -0.007335591316223145,
+   "indoor": -0.007796165347099304,
+   "landscape": -0.013157480955123901,
+   "logo": -0.014864686131477355,
+   "people": -0.019887816905975342,
+   "plants": -0.008504223823547364,
+   "vehicles": -0.02926429212093353
+  },
+  "fid": 182.62888532104202,
+  "settings": {
+   "recipe": "w=4,g=128,awq_clip=1,gptq=1",
+   "text_quant": "w=3,g=128,awq=1,clip=1,emb=1,gptq=1",
+   "cfg_truncate_last": 3,
+   "cfg_truncate_head": true,
+   "skip_blocks": "off",
+   "diffusion_steps": "default",
+   "mps_experiment": "baseline"
+  }
+ },
  "fast": {
   "prompts": 100,
   "hart_storage_mib": 1396.9405517578125,

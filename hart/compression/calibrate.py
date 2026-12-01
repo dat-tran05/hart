@@ -36,6 +36,8 @@ def main() -> int:
     parser.add_argument("--cfg", type=float, default=4.5)
     parser.add_argument("--max-token-length", type=int, default=300)
     parser.add_argument("--use-ema", action="store_true")
+    parser.add_argument("--hessian", action="store_true",
+                        help="also accumulate X^T X per layer input for GPTQ (adds ~2.3 GB to the file)")
     args = parser.parse_args()
 
     records = [json.loads(line) for line in args.prompts.read_text().splitlines() if line.strip()]
@@ -53,7 +55,7 @@ def main() -> int:
     torch.mps.empty_cache()
     model.release_final_kv = True
 
-    collector = ActivationCollector(model, scope=args.scope, max_samples=args.max_samples)
+    collector = ActivationCollector(model, scope=args.scope, max_samples=args.max_samples, hessian=args.hessian)
     started = perf_counter()
     for i, record in enumerate(records):
         image, _ = generate_from_context(model, contexts[i], int(record.get("seed", 1)), device, dtype, args.cfg)
@@ -64,7 +66,7 @@ def main() -> int:
     payload = collector.export()
     payload["meta"] = {
         "prompts": str(args.prompts), "prompt_ids": [r["id"] for r in records], "scope": args.scope,
-        "max_samples": args.max_samples, "cfg": args.cfg, "dtype": str(dtype), "model_path": args.model_path,
+        "max_samples": args.max_samples, "hessian": args.hessian, "cfg": args.cfg, "dtype": str(dtype), "model_path": args.model_path,
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     torch.save(payload, args.output)

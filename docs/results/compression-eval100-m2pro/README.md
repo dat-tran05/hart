@@ -9,6 +9,7 @@ Paired ΔCLIP compares each image with the dense image for the same prompt and s
 | dense | 4,341 MiB | 12.72 | 12.77 | 8.0 | 0.3243 | — | 178.4 | — |
 | truncation | 4,341 MiB | 8.12 (-36%) | 8.20 | 8.2 | 0.3227 | -0.0016 [-0.0033, +0.0001] | 177.6 | vehicles -0.005 |
 | smallest | 1,019 MiB | 8.13 (-36%) | 8.19 | 8.2 | 0.3124 | -0.0119 [-0.0178, -0.0063] | 183.3 | vehicles -0.034 |
+| smallest-gptq | 1,019 MiB | 8.15 (-36%) | 8.40 | 8.3 | 0.3117 | -0.0125 [-0.0182, -0.0074] | 182.6 | vehicles -0.029 |
 | fast | 4,341 MiB | 6.71 (-47%) | 6.75 | 8.1 | 0.3223 | -0.0019 [-0.0039, +0.0000] | 174.9 | vehicles -0.006 |
 | fast-small | 1,215 MiB | 6.74 (-47%) | 26.94 | 8.1 | 0.3200 | -0.0043 [-0.0089, +0.0002] | 179.9 | vehicles -0.018 |
 
@@ -21,6 +22,7 @@ In the fast-small run, images 62–72 took 17–43 s while the laptop lid was cl
 | smallest | `--recipes w=4,g=128,awq_clip=1 --cfg-truncate-last 3 --cfg-truncate-head --text-quant w=3,g=128,awq=1,clip=1,emb=1` |
 | fast | `--recipes dense --cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4 --mps-experiment fused-rope --fused-rmsnorm` |
 | fast-small | fast flags + `--recipes w=4,g=64,awq_clip=1 --text-quant w=4,g=128,awq=1,clip=1,emb=1` |
+| smallest-gptq | smallest with `gptq=1` added to the recipe and the text spec, `--calibration …/calib20-hessian.pt` (no gain; see the log) |
 
 `bash evaluation/run_compression_eval100.sh` reruns dense, fast, fast-small and smallest on another Mac and writes the same table.
 

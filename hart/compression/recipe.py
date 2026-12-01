@@ -25,6 +25,9 @@ Keys (defaults in brackets):
   bits        JSON file {"layer name": bits} overriding w per layer (mixed precision, Lec 6 HAQ);
               16 leaves a layer unquantized []
   awq_clip    1 = also search a per-group clipping ratio after AWQ scaling [0]
+  gptq        1 = GPTQ error compensation instead of rounding each weight independently; needs a
+              calibration file made with ``calibrate --hessian``. With awq=1 it runs on the AWQ-scaled
+              weights; awq_clip=1 adds GPTQ's per-group clip search [0]
   q_scope     blocks | all (all adds the diffusion-head MLPs) [blocks]
   schedule    JSON file {"ffn": [24 ratios], "sparse": [24 ratios]} overriding the
               uniform ratios per block (e.g. from the sensitivity scan)
@@ -43,12 +46,12 @@ from torch import nn
 
 from .calibration import input_keys, target_layers
 from .pruning import prune_ffn_channels_, unstructured_prune_
-from .quantization import awq_quantize_, rtn_quantize_
+from .quantization import awq_quantize_, gptq_quantize_, rtn_quantize_
 
 DEFAULTS = {
     "ffn": 0.0, "ffn_crit": "wanda", "ffn_comp": 1, "ffn_refit": 0, "ffn_skip": "",
     "sparse": 0.0, "sparse_crit": "wanda", "sparse_on": "all",
-    "w": 16, "g": 128, "awq": 1, "awq_clip": 0, "bits": "", "q_scope": "blocks", "schedule": "",
+    "w": 16, "g": 128, "awq": 1, "awq_clip": 0, "gptq": 0, "bits": "", "q_scope": "blocks", "schedule": "",
 }
 
 
@@ -70,7 +73,7 @@ def parse_recipe(spec: str | None) -> dict:
 
 def recipe_needs_calibration(recipe: dict) -> bool:
     wanda = (recipe["ffn"] > 0 and recipe["ffn_crit"] == "wanda") or (recipe["sparse"] > 0 and recipe["sparse_crit"] == "wanda")
-    return wanda or (recipe["ffn"] > 0 and (recipe["ffn_comp"] or recipe["ffn_refit"])) or bool(recipe["schedule"]) or (recipe["w"] < 16 and recipe["awq"])
+    return wanda or (recipe["ffn"] > 0 and (recipe["ffn_comp"] or recipe["ffn_refit"])) or bool(recipe["schedule"]) or (recipe["w"] < 16 and (recipe["awq"] or recipe["gptq"]))
 
 
 def load_calibration(path: str | Path) -> dict:
@@ -128,7 +131,8 @@ def compress_model(model: nn.Module, spec: str | dict | None, calibration: dict 
             return record
         index = kept_channels[block]
         return {**record, "mean": record["mean"][index], "mean_abs": record["mean_abs"][index],
-                "l2_norm": record["l2_norm"][index], "samples": record["samples"][:, index]}
+                "l2_norm": record["l2_norm"][index], "samples": record["samples"][:, index],
+                **({"hessian": record["hessian"][index][:, index]} if "hessian" in record else {})}
 
     # Unstructured pruning.
     masks = {}
@@ -154,7 +158,15 @@ def compress_model(model: nn.Module, spec: str | dict | None, calibration: dict 
             bits = report["layer_bits"][name]
             if bits >= 16:
                 continue
-            if recipe["awq"]:
+            if recipe["gptq"]:
+                record = layer_stats(name)
+                if record is None or "hessian" not in record:
+                    raise ValueError("gptq=1 needs a calibration file made with `calibrate --hessian`")
+                report["awq"][name] = gptq_quantize_(
+                    linear, record["hessian"], bits, recipe["g"],
+                    record["mean_abs"] if recipe["awq"] else None, record["samples"],
+                    clip=bool(recipe["awq_clip"]))
+            elif recipe["awq"]:
                 record = layer_stats(name)
                 report["awq"][name] = awq_quantize_(linear, bits, recipe["g"],
                                                     record["mean_abs"], record["samples"],

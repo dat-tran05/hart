@@ -7,6 +7,8 @@ The statistics feed both compression methods from the course labs:
 * AWQ (Lab 4) scales salient input channels before quantization. It needs the
   per-channel mean |x| and a small sample of real input rows on which to search
   the scaling exponent.
+* GPTQ (Lec 13) spreads rounding error using the input Hessian H = X^T X, which
+  ``hessian=True`` accumulates per input (FP32, ~2.3 GB for the 24 blocks).
 
 HART calls ``qkv_proj`` through ``F.linear(weight=...)`` instead of the module,
 so its input is captured with a pre-hook on the attention module. ``gate_proj``
@@ -60,7 +62,9 @@ class ActivationCollector:
     sampled, so the large late grids that dominate compute also dominate the sample.
     """
 
-    def __init__(self, model: nn.Module, scope: str = "blocks", max_samples: int = 512, seed: int = 0):
+    def __init__(self, model: nn.Module, scope: str = "blocks", max_samples: int = 512, seed: int = 0,
+                 hessian: bool = False):
+        self.hessian = hessian
         self.layers = target_layers(model, scope)
         self.keys = input_keys(self.layers)
         self.max_samples = max_samples
@@ -88,6 +92,10 @@ class ActivationCollector:
                 "count": 0, "sum": zeros.clone(), "sum_abs": zeros.clone(), "sum_sq": zeros.clone(),
                 "samples": None, "priorities": None,
             }
+        if self.hessian:
+            if "hessian" not in record:
+                record["hessian"] = torch.zeros(x.shape[-1], x.shape[-1], device=x.device, dtype=torch.float32)
+            record["hessian"].addmm_(xf.T, xf)
         # One FP32 copy, updated in place, keeps peak memory low on 16 GB Macs.
         record["count"] += x.shape[0]
         record["sum"] += xf.sum(0)
@@ -120,4 +128,6 @@ class ActivationCollector:
                 "l2_norm": record["sum_sq"].sqrt().cpu(),
                 "samples": record["samples"],
             }
+            if "hessian" in record:
+                stats[key]["hessian"] = (record["hessian"] / count).cpu()
         return {"input_keys": self.keys, "stats": stats}
