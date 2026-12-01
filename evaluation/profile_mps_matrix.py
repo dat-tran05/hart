@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import nullcontext
+from functools import partial
 from itertools import product
 from pathlib import Path
 from statistics import median
@@ -29,6 +30,9 @@ from evaluation.run_smoke import read_jsonl
 from evaluation.runner import generate, load_models, mps_memory, resolve_device, mps_stage_timer, sampled_driver_memory
 from sample_mps import configure_mps_model
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
+
+
+MODEL_MODES = {"baseline", "finalist", "optimized"}
 
 
 def csv_values(value: str, allowed: set[str], option: str) -> list[str]:
@@ -88,19 +92,38 @@ def worker(args: argparse.Namespace) -> int:
         "error": "",
     }
     try:
+        optimized = args.model_mode == "optimized"
+        if optimized and (args.batch_size != 1 or args.precision != "float16" or args.use_ema):
+            raise ValueError("optimized inference requires batch 1, FP16 and non-EMA weights")
+        if optimized and not hasattr(torch.mps, "compile_shader"):
+            raise RuntimeError("optimized inference requires a PyTorch build with torch.mps.compile_shader")
         device = resolve_device("mps")
         records = read_jsonl(Path(args.prompts))
         if args.image_dir:
             args.image_dir.mkdir()
             pending = {str(record["id"]): i for i, record in enumerate(records)}
-        models = load_models(args.model_path, args.text_model_path, device, dtype, args.use_ema)
-        finalist = args.model_mode == "finalist"
-        configure_mps_model(models[0], dtype, "fused-rope" if finalist else "baseline", fused_rmsnorm=finalist)
+        fused = args.model_mode in {"finalist", "optimized"}
+        loader = partial(load_models, optimized=True) if optimized else load_models
+        models = loader(args.model_path, args.text_model_path, device, dtype, args.use_ema)
+        configure_mps_model(models[0], dtype, "fused-rope" if fused else "baseline",
+                            fused_rmsnorm=fused, release_final_kv=optimized)
+        result["configuration"]["release_final_kv"] = optimized
         result["memory_after_load"] = mps_memory()
 
+        request_context = nullcontext
+        generate_batch = generate
+        if optimized:
+            from evaluation.experiments.optimized import OptimizedInference
+
+            inference = OptimizedInference(models)
+            request_context = inference.enabled
+            generate_batch = partial(generate, text_encoder=inference.encode)
+
         def infer(batch, timer=nullcontext):
-            return generate(*models, [row["prompt"] for row in batch], int(batch[0].get("seed", args.seed)),
-                            device, dtype, args.max_token_length, args.cfg, False, stage_timer=timer)
+            with request_context():
+                return generate_batch(*models, [row["prompt"] for row in batch],
+                                      int(batch[0].get("seed", args.seed)), device, dtype,
+                                      args.max_token_length, args.cfg, False, stage_timer=timer)
 
         set_profile_enabled(False)
         for i in range(args.warmup):
@@ -135,6 +158,8 @@ def worker(args: argparse.Namespace) -> int:
                 "prompt_seeds": [int(record.get("seed", args.seed)) for record in prompt_records],
                 "generation_seed": generation_seed,
             })
+        if optimized:
+            result.update(inference.measurements())
         if args.image_dir and pending:
             raise ValueError(f"{len(pending)} quality prompts never appeared in a timed batch")
     except RuntimeError as error:
@@ -176,8 +201,11 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None
 def parent(args: argparse.Namespace) -> int:
     precisions = csv_values(args.precisions, {"float16", "float32"}, "--precisions")
     ema_modes = csv_values(args.ema_modes, {"ema", "no-ema"}, "--ema-modes")
-    batches = batch_values(args.batch_sizes)
-    modes = csv_values(args.model_modes, {"baseline", "finalist"}, "--model-modes")
+    modes = csv_values(args.model_modes if args.model_modes is not None else "baseline", MODEL_MODES, "--model-modes")
+    default_batches = "1" if "optimized" in modes else "1,2,4,8"
+    batches = batch_values(default_batches if args.batch_sizes is None else args.batch_sizes)
+    if "optimized" in modes and (batches != [1] or precisions != ["float16"] or ema_modes != ["no-ema"]):
+        raise ValueError("optimized inference requires --batch-sizes 1 --precisions float16 --ema-modes no-ema")
     if "ema" in ema_modes and not (Path(args.model_path) / "ema_model.bin").is_file():
         raise ValueError("EMA requested but ema_model.bin is missing; select --ema-modes no-ema or supply the EMA checkpoint")
     if "finalist" in modes and "float32" in precisions:
@@ -370,11 +398,14 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prompts", type=Path, default=Path("evaluation/prompts/smoke.jsonl"))
     parser.add_argument("--prompt-schedule", choices=("fixed", "cycle"), default="fixed", help="fixed reuses the first batch; cycle rotates through the manifest per trial")
-    parser.add_argument("--model-modes", default="baseline", help="Comma-separated: baseline,finalist (fused rotary + RMSNorm tail)")
-    parser.add_argument("--model-mode", choices=("baseline", "finalist"), default="baseline", help=argparse.SUPPRESS)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--optimized", dest="model_modes", action="store_const", const="optimized",
+                           help="Run only the optimized batch-one FP16 MPS configuration")
+    selection.add_argument("--model-modes", help="Comma-separated: baseline,finalist,optimized")
+    parser.add_argument("--model-mode", choices=sorted(MODEL_MODES), default="baseline", help=argparse.SUPPRESS)
     parser.add_argument("--precisions", default="float16", help="Comma-separated: float16,float32")
     parser.add_argument("--ema-modes", default="no-ema", help="Comma-separated: no-ema,ema")
-    parser.add_argument("--batch-sizes", default="1,2,4,8")
+    parser.add_argument("--batch-sizes", help="Batch sizes (default: 1 with optimized, otherwise 1,2,4,8)")
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--trials", type=int, default=10)
     parser.add_argument("--seed", type=int, default=1)

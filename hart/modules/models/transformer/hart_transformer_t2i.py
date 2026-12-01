@@ -377,8 +377,12 @@ class HARTForT2I(PreTrainedModel):
         cur_L = 0
         f_hat = sos.new_zeros(B, self.Cvae, self.patch_nums[-1], self.patch_nums[-1])
 
+        late_kv = getattr(self, "mps_late_kv", None)
+        use_late_kv = late_kv in ("compact", "delayed") and B == 1 and final_stage == 0 and num_maskgit_iters == 1
         for b in self.blocks:
             b.attn.kv_caching(True)
+            if use_late_kv and self.attn_type == "llama":
+                b.attn.active_mps_late_kv = late_kv
         for si, pn in enumerate(self.patch_nums[:-1]):  # si: i-th segment
             ratio = si / self.num_stages_minus_1
             # last_L = cur_L
@@ -427,6 +431,8 @@ class HARTForT2I(PreTrainedModel):
                     logits_BlV.mul(1 + ratio), tau=gum_t, hard=False, dim=-1, rng=rng
                 ) @ self.vae_quant_proxy[0].embedding.weight.unsqueeze(0)
 
+            if getattr(self, "release_scale_logits", False):
+                del logits_BlV
             h_BChw = h_BChw.transpose_(1, 2).reshape(B, self.Cvae, pn, pn)
 
             f_hat, next_token_map = self.vae_quant_proxy[
