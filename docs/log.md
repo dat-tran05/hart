@@ -340,3 +340,98 @@ Evaluated all 100 prompts from the interrupted attempt in ten-prompt blocks at b
 Median end-to-end latency fell from 8.841 s to 8.202 s (1.078×), and p95 fell from 10.022 s to 9.619 s. The finalist won 87/100 prompt comparisons with a median paired saving of 0.588 s (95% prompt-bootstrap interval 0.459–0.717 s). Aggregate throughput rose from 0.1114 to 0.1197 images/s. Both sampled peak Metal allocations rounded to 12.483 GiB. The blocked run took 84.5 minutes including model reloads, warmups, cooldowns and CPU scoring. AC stayed connected and no block required a resource-triggered interruption.
 
 [Evaluation digest](results/mjhq100/README.md) · [Per-prompt results](results/mjhq100/trials.csv) · [Machine-readable summary](results/mjhq100/summary.json)
+
+## November 30, 2026 · Compression tooling and MPS integer kernels
+
+**Setup.** Apple M2 Pro, 16 GiB unified memory, PyTorch 2.15.0 on MPS, FP16. Branch `chris/compression` from `dd79f4c`, uncommitted. Goal: apply Lab 2 pruning and Lab 4 quantization to HART and measure size, quality and latency on the 20-prompt development set before using the 100-prompt evaluation set.
+
+**Tooling.** [`hart/compression/`](../hart/compression/) holds calibration hooks, magnitude/Wanda unstructured pruning, structured SwiGLU channel pruning with optional bias compensation, the Lab 4 group quantizer, and a per-Linear AWQ scale search. Recipes are strings such as `ffn=0.25,w=4,g=128`. [`evaluation/compression_eval.py`](../evaluation/compression_eval.py) runs recipes on a manifest with CLIP and clean-FID. [`profile_mps_matrix.py`](../evaluation/profile_mps_matrix.py) and the MJHQ wrapper accept `--compression`, `--calibration` and `--release-final-kv`. Calibration uses 20 hand-written prompts, two per MJHQ category, disjoint from dev20 and eval100. [Calibration prompts](../evaluation/prompts/calib20.jsonl)
+
+**Inventory.** The 24 transformer blocks hold 680M of HART's 732M parameters. The FFNs hold 453M (62%). `qkv_proj` is applied through `F.linear` on its weight, so its input is captured with a pre-hook on the attention module.
+
+**Integer kernels on MPS.** Microbenchmark of one 1536→4096 projection, FP16 activations:
+
+| Tokens M | FP16 | `_weight_int8pack_mm` | `_weight_int4pack_mm` | FP16, half the output channels |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 0.161 ms | 0.095 ms | 0.094 ms | 0.054 ms |
+| 512 | 1.159 ms | 1.458 ms | 9.539 ms | 0.628 ms |
+| 8192 | 17.359 ms | 23.066 ms | 158.654 ms | 9.225 ms |
+
+**Decision.** HART runs thousands of tokens per projection (8,192 rows at the final grid with CFG), where the integer kernels are slower than FP16. Treat quantization as a storage and quality result, simulated in FP16 as in Lab 4. Use structured pruning for latency, since halving a projection's width nearly halved its time.
+
+## November 30, 2026 · Memory on a 16 GiB Mac
+
+**Problem.** Dense HART took 72–83 s per image in a multi-image run, and the first calibration attempt took 97 s and about 500 s for two images. Swap reached 5.6 of 6 GiB. The Metal driver held 11.5 GiB after generation.
+
+**Single image, `sample_mps.py`.** One bicycle prompt, no warmup. `--release-final-kv` lowered the sampled peak before the decoder from 11.25 to 9.25 GiB, and the overall peak from 11.25 to 10.87 GiB because the decoder then set the peak. The two PNGs were pixel-identical. Swap still grew from 2.4 to 6.0 GiB.
+
+**Multi-image runs.** Dense HART, first four dev20 prompts, each configuration in a fresh process:
+
+| Configuration | Median s/image | Per-image s | Sampled peak | Swap | Text encoding | Pixels vs. C |
+| --- | ---: | --- | ---: | ---: | --- | --- |
+| C: original | 36.5 | 28, 38, 43, 35 | 11.22 GiB | ~5.5 GiB | 5–9 s | reference |
+| A: KV release only | 53.7 | 23, 44, 75, 63 | 11.47–12.47 GiB | up to 7.1 GiB | 4–20 s | 4/4 identical |
+| B: KV release, text encoder freed | **12.6** | 12.6, 12.6, 12.6, 13.0 | **8.44 GiB** | ~4.0 GiB, falling | 0.27 s | 4/4 identical |
+
+**Interpretation.** With Qwen2-VL resident, macOS swapped its weights out during HART generation and back in for the next prompt, which explains the 5–20 s text encoding and the slowdown across images. B encodes every prompt first, deletes the text encoder, and then generates. Its text time is measured before generation starts and is still counted in end-to-end latency. KV release alone did not help in multi-image runs. One run per configuration, so treat A's growth as unconfirmed.
+
+**Decision.** `compression_eval.py` and calibration now default to configuration B. On this M2 Pro the dense dev20 baseline is 12.8 s/image; it is not comparable with the M3 Max's 8.8 s.
+
+## November 30, 2026 · Weight-only quantization on dev20
+
+**Setup.** Configuration B, batch 1, all 20 dev prompts with their manifest seeds, one warmup. Quantization covered every Linear in the 24 blocks (`qkv_proj`, `proj`, `gate_proj`, `up_proj`, `down_proj`), simulated in FP16. AWQ searched 20 exponents per layer on 512 calibration rows. Storage counts quantized weights at w + 20/128 bits, as in Lab 4. [Summary](../samples/dev20-quant/summary.csv) · [Image grid](../samples/dev20-quant/grid.png)
+
+| Recipe | HART storage | Mean CLIP | ΔCLIP vs. dense (95% bootstrap) | FID-20 | Median s/image |
+| --- | ---: | ---: | --- | ---: | ---: |
+| dense | 1,397 MiB | 0.3331 | n/a | 238 | 12.84 |
+| W8 AWQ, g128 | 762 MiB | 0.3281 | −0.005 [−0.011, +0.000] | 252 | 12.93 |
+| W8 RTN, g128 | 762 MiB | 0.3321 | −0.001 [−0.007, +0.005] | 256 | 13.25 |
+| W4 AWQ, g128 | **438 MiB** | 0.3265 | −0.007 [−0.017, +0.004] | 258 | 13.43 |
+| W4 RTN, g128 | 438 MiB | 0.3276 | −0.006 [−0.017, +0.004] | 241 | 12.94 |
+
+**Interpretation.** No setting differed measurably from dense on CLIP. FID-20 varies by tens of points between configurations with similar images, so it cannot rank them. AWQ lowered the median per-layer W4 output error from 5.8×10⁻³ to 4.6×10⁻³ (median exponent 0.3). In the grid, W4 AWQ kept dense compositions more often than W4 RTN, which turned the panda into a cartoon and the gala scene into a close-up. CLIP does not measure faithfulness to the dense image. Simulated quantization does not reduce latency or runtime memory; quantized runs peaked about 1 GiB higher than dense.
+
+**Decision.** Carry W4 AWQ g128 forward. Measure faithfulness with an image-to-image metric if the report needs AWQ vs. RTN.
+
+## November 30, 2026 · FFN pruning sensitivity and a failed schedule
+
+**Smoke test.** Uniform 25% Wanda channel pruning in every block, calibrated on two prompts, lost the subject of both test prompts (the Pokémon became abstract streaks, and the panda became another animal). [Grid](../samples/smoke-compression-grid.png)
+
+**Scan.** For each block and each ratio in steps of 1/32, pruned only that block's FFN and measured the relative change of its output on 512 calibration rows. The scan took 14 s and its error matched the real pruner (0.0277 at block 0, 25%). At 25% the mean block error was 0.187 for Wanda with bias compensation, 0.194 for Wanda, and 0.426 for magnitude. Middle blocks 8–14 were most sensitive, with block 12 the worst at 0.32. Blocks 0–1 appeared safest. [Scan](../samples/sensitivity/sensitivity.json)
+
+**Failed schedules.** Schedules that equalized this error pruned blocks 0–1 at about 50%. On dev20 they failed:
+
+| Recipe | HART storage | Mean CLIP | FID-20 | Median s/image |
+| --- | ---: | ---: | ---: | ---: |
+| 10% average schedule | 1,310 MiB | 0.210 | 373 | 12.98 |
+| 20% average schedule | 1,224 MiB | 0.196 | 371 | 13.70 |
+
+**Ablation.** First four dev prompts; dense mean CLIP 0.329. [Grid](../samples/diagnose/grid.png)
+
+| Variant | Mean CLIP | Images |
+| --- | ---: | --- |
+| Only blocks 0–1 at 50%, all others dense | 0.202 | destroyed |
+| 10% schedule with blocks 0–1 dense | 0.310 | coherent |
+| Uniform 10% | 0.305 | coherent |
+| 10% schedule, bias compensation off | 0.284 | mostly coherent |
+
+**Cause.** Blocks 0–1 contain a few massive-activation tokens. In 512 sampled rows, the top 5 carried 36–44% of FFN output energy, with output norms up to 607 against a median of 21–44. Later blocks had no such tokens (2–3%). Bias compensation adds the mean removed-channel output to every token, and that mean is dominated by these tokens. Switching to a mean per-token error did not fix the scan: it still rated block 0 the most tolerant block (0.048 at 25%). A local FFN error therefore cannot measure the importance of the first blocks. One explanation, still untested, is that the residual stream is small there and those blocks create the tokens later layers depend on.
+
+**Decision.** The scan now defaults to mean per-token error and `--protect 0,1`, which keeps those blocks dense and redistributes the target ratio across blocks 2–23. [Updated scan and schedules](../samples/sensitivity-token/) · [Scan code](../hart/compression/sensitivity.py)
+
+## November 30, 2026 · Protected-block pruning schedules on dev20 (in progress)
+
+**Setup.** Configuration B, all 20 dev prompts, compared with the dense run from the quantization sweep.
+
+| Recipe | HART storage | Mean CLIP | FID-20 | Median s/image | Status |
+| --- | ---: | ---: | ---: | ---: | --- |
+| dense | 1,397 MiB | 0.3331 | 238 | 12.84 | complete |
+| 10% schedule, blocks 0–1 dense | 1,310 MiB | **0.3268** | **242** | 12.92 | complete |
+| 20% schedule, blocks 0–1 dense | 1,224 MiB | 0.3089 | 274 | 13.11 | complete |
+| 20% schedule + W4 AWQ g128 | | | | | stopped before scoring (swap reached 8 GiB, images took up to 58 s) |
+
+**Interpretation so far.** Protecting blocks 0–1 restored quality: CLIP changed by −0.006, comparable to W4 quantization, against −0.12 for the failed schedule. The 10% schedule showed no measurable latency gain, consistent with removing only about 6% of HART weights. The 20% schedule (mean FFN width 3,275 of 4,096) cost more: CLIP −0.024 and FID-20 +36, still with no latency gain (13.11 s). The 20% + W4 run was stopped partway; memory pressure, not compute, set its speed.
+
+**Memory growth within a run.** The sampled peak rose from 7.8 GiB on the first prompt to 11.1 GiB by the seventeenth. Swap grew from 3.9 to 7.0 GiB, and the last three images took 22, 31 and 49 s instead of about 12.5 s. The quantization sweep showed a smaller climb (9.1 to 10.1 GiB). The cause is unconfirmed; a likely one is the MPS caching allocator retaining blocks as prompt shapes change. Next, test `torch.mps.empty_cache()` between images before running eval100.
+
+[Run output](../samples/dev20-prune-v2/)

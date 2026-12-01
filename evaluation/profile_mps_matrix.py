@@ -78,6 +78,8 @@ def worker(args: argparse.Namespace) -> int:
             "seed": args.seed,
             "cfg": args.cfg,
             "max_token_length": args.max_token_length,
+            "compression": args.compression,
+            "release_final_kv": args.release_final_kv,
             "prompts": str(args.prompts),
             "prompt_schedule": args.prompt_schedule,
             "profile": args.profile,
@@ -95,7 +97,13 @@ def worker(args: argparse.Namespace) -> int:
             pending = {str(record["id"]): i for i, record in enumerate(records)}
         models = load_models(args.model_path, args.text_model_path, device, dtype, args.use_ema)
         finalist = args.model_mode == "finalist"
-        configure_mps_model(models[0], dtype, "fused-rope" if finalist else "baseline", fused_rmsnorm=finalist)
+        configure_mps_model(models[0], dtype, "fused-rope" if finalist else "baseline", fused_rmsnorm=finalist,
+                            release_final_kv=args.release_final_kv)
+        if args.compression:
+            from hart.compression import compress_model
+            report = compress_model(models[0], args.compression, args.calibration)
+            result["compression"] = {"size": report["size"], "ffn_hidden": report["ffn_hidden"]}
+            torch.mps.empty_cache()
         result["memory_after_load"] = mps_memory()
 
         def infer(batch, timer=nullcontext):
@@ -163,6 +171,9 @@ def configuration_args(args: argparse.Namespace, model_mode: str, precision: str
         "--prompt-schedule", args.prompt_schedule,
         "--use-ema" if use_ema else "--no-use-ema",
         *(["--profile"] if args.profile else []),
+        *(["--compression", args.compression] if args.compression else []),
+        *(["--release-final-kv"] if args.release_final_kv else []),
+        *(["--calibration", str(args.calibration)] if args.calibration else []),
     ]
 
 
@@ -238,6 +249,7 @@ def parent(args: argparse.Namespace) -> int:
         config = cell["configuration"]
         base = {
             "model_mode": config["model_mode"],
+            "compression": config.get("compression") or "",
             "profile": args.profile,
             "precision": config["precision"],
             "use_ema": config["use_ema"],
@@ -310,7 +322,7 @@ def parent(args: argparse.Namespace) -> int:
         })
 
     write_csv(output_dir / "trials.csv", trial_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial",
+        "model_mode", "compression", "precision", "use_ema", "batch_size", "status", "profile", "trial",
         "text_encoding_seconds", "generation_seconds", "end_to_end_seconds",
         "throughput_images_per_second", "fallback_seconds", "fallback_count",
         "current_allocated_bytes", "driver_allocated_bytes",
@@ -319,14 +331,14 @@ def parent(args: argparse.Namespace) -> int:
     ])
     if args.profile:
         write_csv(output_dir / "stage_timings.csv", stage_rows, [
-            "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial", "stage", "seconds",
+            "model_mode", "compression", "precision", "use_ema", "batch_size", "status", "profile", "trial", "stage", "seconds",
         ])
     write_csv(output_dir / "fallback_events.csv", fallback_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "trial", "event_index",
+        "model_mode", "compression", "precision", "use_ema", "batch_size", "status", "profile", "trial", "event_index",
         "name", "seconds", "source_height", "source_width", "target_height", "target_width",
     ])
     write_csv(output_dir / "summary.csv", summary_rows, [
-        "model_mode", "precision", "use_ema", "batch_size", "status", "profile", "error", "trial_count",
+        "model_mode", "compression", "precision", "use_ema", "batch_size", "status", "profile", "error", "trial_count",
         "median_text_encoding_seconds", "median_generation_seconds",
         "median_end_to_end_seconds", "p95_end_to_end_seconds",
         "median_throughput_images_per_second", "median_fallback_seconds",
@@ -385,6 +397,9 @@ def main() -> int:
     parser.add_argument("--fid", action="store_true", help="Compute clean-mode generation FID on CPU")
     parser.add_argument("--clip-model", default="checkpoints/clip-vit-base-patch32")
     parser.add_argument("--reference-dir", type=Path, help="MJHQ reference images named by prompt ID")
+    parser.add_argument("--compression", default="", help="Pruning/quantization recipe applied to every cell, e.g. ffn=0.25,w=4,g=128 (see hart/compression/recipe.py)")
+    parser.add_argument("--release-final-kv", action="store_true", help="Free each layer's attention cache after its last use (lower peak memory, identical images)")
+    parser.add_argument("--calibration", type=Path, help="Statistics file from python -m hart.compression.calibrate")
     parser.add_argument("--image-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)

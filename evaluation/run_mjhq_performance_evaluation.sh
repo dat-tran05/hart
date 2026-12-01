@@ -30,6 +30,9 @@ Options:
   --model-modes LIST      baseline,finalist (default); finalist uses fused rotary + RMSNorm.
   --warmup N              Warm-up generations per matrix cell (default: 2).
   --trials N              Timed batches per configuration (default: 10).
+  --compression RECIPE    Pruning/quantization recipe, e.g. ffn=0.25,w=4,g=128.
+  --calibration PATH      Statistics from python -m hart.compression.calibrate.
+  --release-final-kv      Free attention caches after last use (lower peak memory).
   --profile               Record stage and fallback timings during each generation.
   --python PATH           Python executable (default: $PYTHON_BIN, then .venv/bin/python, then python3).
   -h, --help              Show this help.
@@ -58,8 +61,9 @@ while [[ $# -gt 0 ]]; do
     --dataset-dir) DATASET_DIR=${2:?missing value}; shift 2 ;;
     --output-dir) OUTPUT_DIR=${2:?missing value}; shift 2 ;;
     --prompts) PROMPTS=${2:?missing value}; shift 2 ;;
-    --clip|--fid|--profile) MATRIX_ARGS+=("$1"); shift ;;
+    --clip|--fid|--profile|--release-final-kv) MATRIX_ARGS+=("$1"); shift ;;
     --reference-dir) MATRIX_ARGS+=("$1" "${2:?missing value}"); shift 2 ;;
+    --compression|--calibration) MATRIX_ARGS+=("$1" "${2:?missing value}"); shift 2 ;;
     --clip-model) CLIP_MODEL=${2:?missing value}; shift 2 ;;
     --per-category) PER_CATEGORY=${2:?missing value}; shift 2 ;;
     --ema-modes) EMA_MODES=${2:?missing value}; shift 2 ;;
