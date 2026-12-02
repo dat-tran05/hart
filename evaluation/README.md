@@ -6,7 +6,7 @@ Run these commands from the repository root on an Apple Silicon Mac.
 
 ## Optimized MPS inference
 
-Both the Bash runner and `python -m evaluation.profile_mps_matrix` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. [Example command and measured results](../docs/results/optimized/README.md)
+Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. [Example command and measured results](../docs/results/optimized/README.md)
 
 ## One-command pre-optimization suite
 
@@ -132,7 +132,7 @@ images and report the sample count alongside the score.
 
 ## Graph-ready performance matrix
 
-`profile_mps_matrix.py` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
+`evaluate_mps.py` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
 - `trials.csv`: one row per timed batch, with optional fallback diagnostics;
@@ -143,7 +143,7 @@ process, records out-of-memory cells without stopping the matrix, and writes:
 Compare the baseline and optimized model at FP16 on this Mac:
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float16 \
@@ -156,7 +156,7 @@ python3 -m evaluation.profile_mps_matrix \
 For a batch-one FP32 comparison, run a separate smaller matrix:
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float32 \
@@ -210,7 +210,7 @@ The manifest builder interleaves categories, so the first ten batch-one trials
 cover all ten MJHQ categories once rather than repeatedly measuring one category.
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-per-category-10.jsonl \

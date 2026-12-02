@@ -17,7 +17,9 @@ The ratio of medians gives a 1.089× speedup. The median within-prompt saving wa
 
 ## Run the optimized evaluator
 
-From the repository root, use a local HART 0.7B 1024px checkpoint, the Qwen text checkpoint and a PyTorch MPS build with Metal shader compilation support. The measurement used a 36 GiB M3 Max, macOS 26.6.2, PyTorch 2.15.0 (d0f2af8), Transformers 4.42.2, FP16, batch one, non-EMA weights, CFG 4.5 and eight diffusion steps.
+From the repository root, use a local HART 0.7B 1024px checkpoint, the Qwen text checkpoint and a PyTorch MPS build with Metal shader compilation support. Use the same command on each Apple Silicon Mac and compare against `--base` on that machine. The late-grid fused rotary/KV append and specialized attention kernel currently select the M3 Max on a specific PyTorch revision. On other chips HART uses the regular packed rotary and cache append, and PyTorch attention. Some VAE and diffusion fusions also check the PyTorch revision.
+
+The reported 20-prompt comparison used a 36 GiB M3 Max, macOS 26.6.2, PyTorch 2.15.0 (d0f2af8), Transformers 4.42.2, FP16, batch one, non-EMA weights, CFG 4.5 and eight diffusion steps.
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import torch
 from PIL import Image
 
-from evaluation import profile_mps_matrix as matrix
+from evaluation import evaluate_mps as matrix
 from evaluation.quality import prepare_references
 from hart.utils.profiling import profiling_enabled
 

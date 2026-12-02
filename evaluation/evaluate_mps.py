@@ -163,7 +163,7 @@ def worker(args: argparse.Namespace) -> int:
 
 def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, output: Path, prompts: Path) -> list[str]:
     return [
-        sys.executable, "-m", "evaluation.profile_mps_matrix", "--worker",
+        sys.executable, "-m", "evaluation.evaluate_mps", "--worker",
         "--worker-output", str(output), "--model-path", args.model_path,
         "--text-model-path", args.text_model_path, "--prompts", str(prompts),
         "--optimized" if model_mode == "optimized" else "--base",

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import torch
 
-from evaluation import profile_mps_matrix as matrix
+from evaluation import evaluate_mps as matrix
 from hart.utils.profiling import profile_event, profiling_enabled
 
 
