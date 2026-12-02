@@ -17,7 +17,7 @@ The ratio of medians gives a 1.089× speedup. The median within-prompt saving wa
 
 ## Run the optimized evaluator
 
-From the repository root, use a local HART 0.7B 1024px checkpoint, the Qwen text checkpoint and a PyTorch MPS build with Metal shader compilation support. Use the same command on each Apple Silicon Mac and compare against `--base` on that machine. The late-grid fused rotary/KV append and specialized attention kernel currently select the M3 Max on a specific PyTorch revision. On other chips HART uses the regular packed rotary and cache append, and PyTorch attention. Some VAE and diffusion fusions also check the PyTorch revision.
+From the repository root, use a local HART 0.7B 1024px checkpoint, the Qwen text checkpoint and a PyTorch MPS build with Metal shader compilation support. Use the same command on each Apple Silicon Mac and compare against `--base` on that machine. Before timing, the evaluator tests the fused rotary/KV append against eager FP16 on the active GPU. The late-grid attention kernel requires macOS 26.2 or later, Metal 4 MPP support and compatible PyTorch attention sources (currently the revision below). It queries Metal for the GPU family, selects PyTorch's matching matrix layout, and checks its output against native attention. If either check fails, HART uses its ordinary implementation for that operation. Each optimized result in `matrix/metadata.json` records availability and any fallback reason under `metal_kernel_preflight`. Some VAE and diffusion fusions also check the PyTorch revision.
 
 The reported 20-prompt comparison used a 36 GiB M3 Max, macOS 26.6.2, PyTorch 2.15.0 (d0f2af8), Transformers 4.42.2, FP16, batch one, non-EMA weights, CFG 4.5 and eight diffusion steps.
 

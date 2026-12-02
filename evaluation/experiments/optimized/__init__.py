@@ -2,6 +2,8 @@
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
+from hart.modules.networks import mps_late_kv
+
 from . import attention, diffusion, vae
 from .cfg import Snapshot
 from .generation import GenerationBundle
@@ -15,6 +17,12 @@ class OptimizedInference:
 
     def __init__(self, models):
         self.model, self.text_model, tokenizer = models
+        # Probe once before warmup or timing. Record each machine's selection.
+        self.metal_kernels = {}
+        for name, probe in (("rotary_kv_append", mps_late_kv.load_kernels),
+                            ("late_attention", attention.load_kernels)):
+            kernels, reason = probe()
+            self.metal_kernels[name] = {"available": kernels is not None, "reason": reason}
         self.encode = PrefixEncoder(self.text_model, tokenizer)
         self.time_cache = diffusion.TimestepCache()
         self.snapshot = Snapshot(self.model, compact_rows=True)
@@ -40,6 +48,7 @@ class OptimizedInference:
         embeddings = self.text_model.get_input_embeddings()
         streamed = [m for m in self.text_model.modules() if isinstance(m, CheckpointLinear)]
         return {
+            "metal_kernel_preflight": self.metal_kernels,
             "generation_memory": {
                 "snapshot": self.snapshot.witness,
                 "training_mask_omitted": self.model.attn_bias_for_masking is None,

@@ -1,12 +1,12 @@
-"""Exact-zero probability tiles in the last five M3 Max HART attention blocks."""
+"""Exact-zero probability tiles in the last five HART attention blocks on eligible Metal devices."""
 
 from contextlib import ExitStack, contextmanager
 from functools import cache, wraps
 import hashlib
 import inspect
+import json
 import os
 from pathlib import Path
-import platform
 import struct
 import subprocess
 from unittest.mock import patch
@@ -23,7 +23,7 @@ _KEY_LENGTHS = {2304: 5654, 4096: 9750}
 _SCALE = 0.25 / 8.0  # HART's 0.25 / sqrt(64)
 
 
-def _source(directory):
+def _source(directory, apple10):
     # Keep the wheel's native dot products, score reductions, exp2 and output
     # rounding. Only the pinned source has been validated on real model inputs.
     headers = {}
@@ -77,6 +77,7 @@ def _source(directory):
         + mpp[end:]
     )
     return (
+        f"#define HART_APPLE10 {str(apple10).lower()}\n"
         """#include <metal_stdlib>
 #include <metal_simdgroup>
 #include <c10/metal/utils.h>
@@ -85,7 +86,7 @@ using namespace metal;
         + prefill
         + mpp
         + """
-instantiate_kernel("hart_exact_pv", prefill_attention_mpp, half,64,32,64,4,1,false,false,false,half);
+instantiate_kernel("hart_exact_pv", prefill_attention_mpp, half,64,32,64,4,1,false,false,HART_APPLE10,half);
 #endif
 #endif
 
@@ -117,26 +118,39 @@ kernel void mark_nonfinite(const device ushort4* q, const device ushort4* k,
     )
 
 
+# Match PyTorch's Metal 4 MPP dispatch and cooperative-tensor layout.
+# MTLGPUFamilyApple7 and MTLGPUFamilyApple10 are Metal API enum values.
+_METAL_FAMILIES = """
+ObjC.import("Metal");
+const device = $.MTLCreateSystemDefaultDevice();
+JSON.stringify([ObjC.unwrap(device.name), device.supportsFamily(1007), device.supportsFamily(1010)]);
+"""
+
+
 @cache
-def _load():
-    if platform.system() != "Darwin" or torch.version.git_version != _TORCH_REVISION:
-        return None, "unsupported OS or PyTorch revision"
+@torch.inference_mode()
+def load_kernels():
+    if os.environ.get("PYTORCH_MPS_DISABLE_PREFILL_ATTENTION") not in (None, "0"):
+        return None, "PyTorch prefill attention disabled"
+    if torch.version.git_version != _TORCH_REVISION:
+        return None, "unsupported PyTorch attention revision"
+    if not torch.backends.mps.is_available() or not torch.backends.mps.is_macos_or_newer(26, 2):
+        return None, "MPP attention requires MPS and macOS 26.2 or later"
     try:
-        version = tuple(int(x) for x in platform.mac_ver()[0].split(".")[:2])
-        chip = subprocess.check_output(
-            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True
-        ).strip()
-        if (
-            not ((26, 2) <= version < (27, 0))
-            or chip != "Apple M3 Max"
-            or not torch.backends.mps.is_available()
-        ):
-            return None, "unsupported Metal device or OS version"
+        name, apple7, apple10 = json.loads(subprocess.check_output(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", _METAL_FAMILIES],
+            text=True, stderr=subprocess.PIPE, timeout=5,
+        ))
+        if name != torch.backends.mps.get_name() or not apple7:
+            return None, "could not confirm Apple GPU family 7 or later on the active MPS device"
         directory = Path(torch.__file__).parent / "include/ATen/native/mps/kernels"
-        library = torch.mps.compile_shader(_source(directory))
-        return (library.hart_exact_pv, library.mark_nonfinite), None
-    except (OSError, ValueError, RuntimeError, AttributeError, subprocess.CalledProcessError) as error:
-        return None, f"Metal preflight failed: {error}"
+        library = torch.mps.compile_shader(_source(directory, apple10))
+        kernels = library.hart_exact_pv, library.mark_nonfinite
+        if not _matches_native(kernels):
+            return None, "Metal attention output differed from native PyTorch SDPA"
+        return kernels, None
+    except (OSError, ValueError, RuntimeError, AttributeError, subprocess.SubprocessError) as error:
+        return None, f"Metal attention preflight failed: {error}"
 
 
 def _eligible(q, k, v, options):
@@ -190,9 +204,7 @@ def _nonfinite_flag(scan, q, k, v):
     return flag
 
 
-def _dispatch(kernels, native, block, witness, flags, q, k, v, options):
-    if not _eligible(q, k, v, options):
-        return native(query=q, key=k, value=v, **options)
+def _prefill(kernels, q, k, v):
     prefill, scan = kernels
     # GPU-side decision keeps the normal path asynchronous. A nonfinite input
     # enables the original dense MPP arithmetic for the entire invocation.
@@ -212,6 +224,31 @@ def _dispatch(kernels, native, block, witness, flags, q, k, v, options):
         threads=(32 * (length // 64), 4 * h, b),
         group_size=(32, 4, 1),
     )
+    return output, flag
+
+
+def _matches_native(kernels):
+    # Keep the model's RNG untouched. Include full and partial key tiles,
+    # dense probabilities, and a high-contrast row group that underflows to zero.
+    generator = torch.Generator().manual_seed(719)
+
+    def sample(length):
+        return torch.randn(2, 24, length, 64, generator=generator, dtype=torch.float16).to("mps")
+
+    q, k, v = sample(128), sample(97), sample(97)
+    q[1, :, :, 0] = 64
+    k[1, :, :32, 0] = 64
+    k[1, :, 32:, 0] = -64
+    actual, _ = _prefill(kernels, q, k, v)
+    expected = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=_SCALE)
+    return torch.equal(actual, expected)
+
+
+def _dispatch(kernels, native, block, witness, flags, q, k, v, options):
+    if not _eligible(q, k, v, options):
+        return native(query=q, key=k, value=v, **options)
+    output, flag = _prefill(kernels, q, k, v)
+    length = q.size(2)
     key = f"{block}/{48 if length==2304 else 64}"
     witness["calls"][key] = witness["calls"].get(key, 0) + 1
     flags.append(flag)
@@ -230,11 +267,11 @@ def install(model):
         "nonfinite_fallbacks": 0,
         "unavailable": None,
     }
-    if os.environ.get("PYTORCH_MPS_DISABLE_PREFILL_ATTENTION") not in (None, "0") or len(model.blocks) != 24:
-        witness["unavailable"] = "different attention backend or model depth"
+    if len(model.blocks) != 24:
+        witness["unavailable"] = "different model depth"
         yield witness
         return
-    kernels, reason = _load()
+    kernels, reason = load_kernels()
     if kernels is None:
         witness["unavailable"] = reason
         yield witness

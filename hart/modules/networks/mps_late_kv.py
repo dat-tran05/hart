@@ -1,8 +1,6 @@
 """Fused rotary and KV append for HART's last two FP16 image scales."""
 
 from functools import cache
-import platform
-import subprocess
 
 import torch
 
@@ -11,19 +9,6 @@ _PAST_LENGTH = {2304: 3350, 4096: 5654}
 _FINAL_CAPACITY = 9750
 
 
-@cache
-def _supported_host():
-    if platform.system() != "Darwin" or torch.version.git_version != "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e":
-        return False
-    try:
-        return subprocess.check_output(
-            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True
-        ).strip() == "Apple M3 Max"
-    except (OSError, subprocess.CalledProcessError):
-        return False
-
-
-@cache
 def _shader():
     return torch.mps.compile_shader("""
         #include <metal_stdlib>
@@ -95,15 +80,24 @@ def try_append(mode, packed, cosines, sines, old_k, old_v):
             or old_k.shape != (batch, heads, past, width) or old_v.shape != old_k.shape):
         return None
     if (packed.device.type != "mps" or not torch.is_inference_mode_enabled()
-            or not _supported_host()
             or any(t.dtype != torch.float16 or t.device != packed.device
                    for t in (packed, cosines, sines, old_k, old_v))):
         return None
     if cosines.shape != sines.shape or cosines.numel() != batch * length * width:
         return None
+    library, _ = load_kernels()
+    if library is None:
+        return None
     logical = past + length
     capacity = _FINAL_CAPACITY if mode == "delayed" else logical
-    in_place = mode == "delayed" and logical == capacity
+    return _append(library, packed, cosines, sines, old_k, old_v, capacity,
+                   in_place=mode == "delayed" and logical == capacity)
+
+
+def _append(library, packed, cosines, sines, old_k, old_v, capacity, in_place):
+    batch, length, _, heads, width = packed.shape
+    past = old_k.size(2)
+    logical = past + length
     if in_place:
         if not all(_can_expand(t, capacity) for t in (old_k, old_v)):
             return None
@@ -119,9 +113,46 @@ def try_append(mode, packed, cosines, sines, old_k, old_v):
     inputs = (packed.contiguous(), cosines.contiguous(), sines.contiguous(), heads, length, past, capacity)
     pairs = q.numel() // 2
     if in_place:
-        _shader().append_in_place(q, k, v, *inputs, threads=pairs)
+        library.append_in_place(q, k, v, *inputs, threads=pairs)
     else:
         prefix_lanes = old_k.numel() // 8
-        _shader().copy_and_append(q, k, v, old_k, old_v, *inputs, prefix_lanes,
-                                  threads=prefix_lanes + pairs)
+        library.copy_and_append(q, k, v, old_k, old_v, *inputs, prefix_lanes,
+                                threads=prefix_lanes + pairs)
     return q.transpose(1, 2), k[:, :, :logical], v[:, :, :logical]
+
+
+@cache
+@torch.inference_mode()
+def load_kernels():
+    """Check both entry points on the active MPS device once per process."""
+    if not torch.backends.mps.is_available() or not hasattr(torch.mps, "compile_shader"):
+        return None, "MPS shader compilation unavailable"
+    try:
+        library = _shader()
+        # Two appends exercise copying a prefix and then extending that same storage.
+        generator = torch.Generator().manual_seed(719)
+
+        def sample(*shape):
+            return torch.randn(shape, generator=generator, dtype=torch.float16).to("mps")
+
+        packed = sample(2, 3, 3, 2, 64)
+        cos, sin = sample(2, 3, 1, 64), sample(2, 3, 1, 64)
+
+        def rotate(x):
+            lo, hi = x.chunk(2, dim=-1)
+            return (x * cos + torch.cat((-hi, lo), dim=-1) * sin).transpose(1, 2)
+
+        query, key = rotate(packed[:, :, 0]), rotate(packed[:, :, 1])
+        value = packed[:, :, 2].transpose(1, 2)
+        k, v = sample(2, 2, 5, 64), sample(2, 2, 5, 64)
+        for in_place in (False, True):
+            expected_k, expected_v = torch.cat((k, key), dim=2), torch.cat((v, value), dim=2)
+            appended = _append(library, packed, cos, sin, k, v, 11, in_place)
+            if appended is None:
+                return None, "rotary/KV cache layout unsupported"
+            q, k, v = appended
+            if not (torch.equal(q, query) and torch.equal(k, expected_k) and torch.equal(v, expected_v)):
+                return None, "rotary/KV output differed from eager FP16"
+        return library, None
+    except (AttributeError, OSError, RuntimeError) as error:
+        return None, f"Metal rotary/KV preflight failed: {error}"
