@@ -1,6 +1,6 @@
 # Reproduce the 100-prompt M3 Max run
 
-The [published results](../../../docs/results/mjhq100/README.md) use the [fixed manifest](../../prompts/mjhq-eval100.jsonl), FP16, batch size 1, CFG 4.5, and the stored checkpoint weights. The runner alternates which model goes first across ten-prompt blocks. Each process warms twice and saves the timing, peak sampled Metal allocation, and PNG after each measured image. CLIP and generation FID run on CPU after all 200 images are available.
+The 100-prompt comparison uses the [fixed manifest](../../prompts/mjhq-eval100.jsonl), FP16, batch size 1, CFG 4.5, and the stored checkpoint weights. The runner alternates which model goes first across ten-prompt blocks. Each process warms twice and saves the timing, peak sampled Metal allocation, and PNG after each measured image. CLIP and generation FID run on CPU after all 200 images are available.
 
 From the repository root, use the same Python environment and checkpoints described in the [evaluation guide](../../README.md). Place the 100 matching official MJHQ reference JPEGs in one directory, named by image ID. The run that produced the published results used dataset revision `15b0a659e066e763d0e9a6cd8f00e25f8af5e084`.
 

@@ -6,7 +6,7 @@ Run these commands from the repository root on an Apple Silicon Mac.
 
 ## Optimized MPS inference
 
-Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. [Example command and measured results](../docs/results/optimized/README.md)
+Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
 
 ## One-command pre-optimization suite
 
@@ -275,4 +275,4 @@ Use a fresh output directory for each run. Read one row per configuration in `ma
 
 Both flags together enable both scores. Omitting them keeps the performance-only workflow. Scoring runs on CPU after inference workers have exited. The wrapper does not download the reference-image archive.
 
-The [100-prompt M3 Max report](../docs/results/mjhq100/README.md) includes per-prompt measurements and quality scores. The [block-run instructions](experiments/mjhq100/README.md) reproduce that comparison with cooldowns and per-image checkpoints.
+Use the [block-run instructions](experiments/mjhq100/README.md) to reproduce the 100-prompt comparison with cooldowns and per-image checkpoints.

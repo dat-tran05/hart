@@ -1,6 +1,6 @@
 # HART inference experiment log
 
-[100-prompt comparison](results/mjhq100/README.md) · [Morning report](morning-report.html) · [Completed development and held-out comparisons](#november-29-2026--morning-confirmation-and-held-out-evaluation) · [Decoder measurements](#november-29-2026--decoder-on-real-hart-latents)
+[Morning report](morning-report.html) · [Completed development and held-out comparisons](#november-29-2026--morning-confirmation-and-held-out-evaluation) · [Decoder measurements](#november-29-2026--decoder-on-real-hart-latents)
 
 **Latest confirmed result · November 29.** Fused rotary and the fused RMSNorm tail saved a median of 0.352 s per development image and 0.370 s per held-out image. All 40 unique seeded PNGs matched eager HART. The optional layer-by-layer cache release on the final grid lowered sampled peak live tensor memory by 1.38 GiB. Raw measurements and the smaller follow-up screens appear in the dated entries below.
 
@@ -339,4 +339,4 @@ Evaluated all 100 prompts from the interrupted attempt in ten-prompt blocks at b
 
 Median end-to-end latency fell from 8.841 s to 8.202 s (1.078×), and p95 fell from 10.022 s to 9.619 s. The finalist won 87/100 prompt comparisons with a median paired saving of 0.588 s (95% prompt-bootstrap interval 0.459–0.717 s). Aggregate throughput rose from 0.1114 to 0.1197 images/s. Both sampled peak Metal allocations rounded to 12.483 GiB. The blocked run took 84.5 minutes including model reloads, warmups, cooldowns and CPU scoring. AC stayed connected and no block required a resource-triggered interruption.
 
-[Evaluation digest](results/mjhq100/README.md) · [Per-prompt results](results/mjhq100/trials.csv) · [Machine-readable summary](results/mjhq100/summary.json)
+The evaluation digest, per-prompt CSV and JSON summary are stored locally under `docs/results/mjhq100/`.
