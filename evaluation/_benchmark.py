@@ -25,6 +25,7 @@ from typing import Any
 
 import torch
 
+from evaluation.mjhq_subset import balanced_mjhq_records
 from evaluation.quality import prepare_references, save_quality_image, score_images
 from evaluation.run_smoke import read_jsonl
 from evaluation.runner import (
@@ -214,11 +215,20 @@ def parent(args: argparse.Namespace) -> int:
     output_dir = args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
     quality = args.clip or args.fid
-    prompt_path = args.prompts
+    if any(output_dir.iterdir()):
+        raise ValueError(f"Choose an empty output directory: {output_dir}")
+    if args.dataset_dir:
+        records = balanced_mjhq_records(args.dataset_dir, args.per_category)
+    else:
+        records = read_jsonl(args.prompts)
+    source_path = output_dir / "manifest.jsonl"
+    with source_path.open("x", encoding="utf-8") as handle:
+        for record in records:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    prompt_path = source_path
     if quality:
         # Every cell must time and score the same IDs. A cyclic schedule can
         # visit at most trials * batch_size records; a fixed one only one batch.
-        records = read_jsonl(prompt_path)
         limit = args.batch_size * (args.trials if args.prompt_schedule == "cycle" else 1)
         cohort = records[:limit]
         if len({str(row["id"]) for row in cohort}) != len(cohort):
@@ -372,7 +382,9 @@ def parent(args: argparse.Namespace) -> int:
             "warmup": args.warmup, "trials": args.trials, "seed": args.seed,
             "cfg": args.cfg, "max_token_length": args.max_token_length,
             "model_path": args.model_path, "text_model_path": args.text_model_path,
-            "source_manifest": str(args.prompts),
+            "source_manifest": str(args.prompts or source_path),
+            "dataset_dir": str(args.dataset_dir) if args.dataset_dir else None,
+            "per_category": args.per_category,
             "prompts": str(prompt_path),
             "prompt_schedule": args.prompt_schedule,
             "profile": args.profile,
@@ -398,8 +410,11 @@ def main(argv=None) -> int:
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--text-model-path", required=True)
     parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--prompts", type=Path, default=Path("evaluation/prompts/smoke.jsonl"))
-    parser.add_argument("--prompt-schedule", choices=("fixed", "cycle"), default="fixed", help="fixed reuses the first batch; cycle rotates through the manifest per trial")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--prompts", type=Path, help="Existing JSONL prompt manifest")
+    sources.add_argument("--dataset-dir", type=Path, help="Use cached MJHQ metadata, downloading it if missing")
+    parser.add_argument("--per-category", type=int, help="MJHQ examples per category (default: 10 with --dataset-dir)")
+    parser.add_argument("--prompt-schedule", choices=("fixed", "cycle"), help="fixed repeats the first batch; cycle rotates (default with --dataset-dir)")
     parser.add_argument("--base", action="store_true", help="Evaluate original HART; can be combined with --optimized")
     parser.add_argument("--optimized", action="store_true", help="Evaluate optimized HART at batch 1, FP16, non-EMA")
     parser.add_argument("--precisions", default="float16", help="Comma-separated: float16,float32")
@@ -421,6 +436,14 @@ def main(argv=None) -> int:
     parser.add_argument("--precision", choices=("float16", "float32"), help=argparse.SUPPRESS)
     parser.add_argument("--use-ema", action=argparse.BooleanOptionalAction, default=True, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.per_category is not None and (args.dataset_dir is None or args.per_category < 1):
+        parser.error("--per-category requires --dataset-dir and a positive count")
+    if args.dataset_dir:
+        args.per_category = args.per_category or 10
+    elif args.prompts is None:
+        args.prompts = Path("evaluation/prompts/smoke.jsonl")
+    if args.prompt_schedule is None:
+        args.prompt_schedule = "cycle" if args.dataset_dir else "fixed"
     if not (args.base or args.optimized):
         parser.error("Select --base, --optimized, or both.")
     if args.batch_size < 1:

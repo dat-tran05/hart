@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from evaluation.mjhq_subset import build_manifest, download_dataset_files, load_metadata
+from evaluation.mjhq_subset import balanced_mjhq_records
 from evaluation.dataset.inference import encode, generate_from_context, sampled_live_memory, swap_used_mib
 from evaluation.dataset.options import parse_args, runtime_options
 from evaluation.dataset.comparison import (check_rows, compare, indexed_rows, load_reference,
@@ -40,10 +40,7 @@ def psnr(a: np.ndarray, b: np.ndarray) -> float | None:
 
 def select_records(args):
     if args.dataset_dir:
-        metadata = args.dataset_dir / "meta_data.json"
-        if not metadata.exists():
-            metadata = download_dataset_files(args.dataset_dir, "main", False)
-        records = build_manifest(load_metadata(metadata), args.per_category or 2, 1, set())
+        records = balanced_mjhq_records(args.dataset_dir, args.per_category or 2)
     else:
         records = read_jsonl(args.prompts)
     if args.limit:

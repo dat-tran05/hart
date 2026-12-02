@@ -130,6 +130,14 @@ def build_manifest(records: dict[str, dict[str, Any]], per_category: int, seed: 
     return result
 
 
+def balanced_mjhq_records(dataset_dir: Path, per_category: int) -> list[dict[str, Any]]:
+    """Use the local metadata cache to reproduce the interleaved MJHQ evaluation split."""
+    metadata = dataset_dir / "meta_data.json"
+    if not metadata.exists():
+        metadata = download_dataset_files(dataset_dir, "main", False)
+    return build_manifest(load_metadata(metadata), per_category, seed=1, excluded=set())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("metadata", type=Path, nargs="?", help="Local MJHQ meta_data.json")

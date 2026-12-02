@@ -89,7 +89,7 @@ Explicit switches override preset and runtime defaults in either argument order.
 
 Each directory contains the selected manifest, ID-named PNGs, resolved flags and per-image measurements in `results.json`, and a `summary.csv`. The default timer adds each prompt's text encoding time to its synchronized image request. Memory sampling covers generation after Qwen is freed. `--profile` adds synchronization within that same generation. Use the same profiling and memory settings for both timing runs. `--compare-to` reads existing outputs, checks IDs and seeds, and reports pixel matches and paired metrics in `comparison.json`. Earlier compression runs are accepted when you point to the directory containing their `results.json`.
 
-For the 100-prompt evaluation, add `--prompts evaluation/prompts/mjhq-eval100.jsonl` and use matching reference images for FID. The [eval100 example](../hart/compression/README.md#final-configurations-on-another-mac) runs all four presets.
+For the 100-prompt evaluation, add `--prompts evaluation/prompts/mjhq-eval100.jsonl` and use matching reference images for FID. For a full 500-prompt run, pass `--prompts evaluation/prompts/mjhq-eval500.jsonl` to the dataset evaluator. The [eval100 example](../hart/compression/README.md#final-configurations-on-another-mac) runs all four presets.
 
 To compare completed experiments, pass their result directories to `compare`. The first run supplies the baseline unless you set `--baseline NAME`. The report includes latency, throughput, memory, and any recorded quality scores.
 
@@ -109,11 +109,10 @@ This writes `runtime-comparison.md` and `runtime-comparison.json` using saved da
 | `evaluation.evaluate compare` | Compare saved dataset runs by ID and seed, with optional CLIP and FID scores |
 | `evaluation.evaluate benchmark` | Repeated trials, multiple batch sizes across invocations, FP32/EMA studies, and base/optimized runtime matrices |
 | `evaluation.profile_mps` | Dedicated stage and fallback profiling |
-| `run_mjhq_performance_evaluation.sh` | Historical MJHQ benchmark command with category-balanced selection |
 
 ## Optimized MPS benchmark
 
-Both the Bash runner and `python -m evaluation.evaluate benchmark` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
+`python -m evaluation.evaluate benchmark` requires a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `metadata.json` under `metal_kernel_preflight`.
 
 ## One-command pre-optimization suite
 
@@ -331,12 +330,12 @@ Do not use the 30,000-prompt manifest for this latency matrix: only a limited,
 fixed sample is needed for stable performance measurements. The full manifest
 and reference JPEGs are useful for a separate full-dataset evaluation.
 
-### One-command Bash runner
+### Benchmark directly from MJHQ metadata
 
-The wrapper uses FP16 and defaults to the stored non-EMA weights. This example builds a 100-prompt manifest from MJHQ metadata and evaluates the baseline at batch 2.
+The benchmark uses FP16 and defaults to the stored non-EMA weights. This example builds a 100-prompt manifest from MJHQ metadata and evaluates the baseline at batch 2.
 
 ```bash
-bash evaluation/run_mjhq_performance_evaluation.sh \
+.venv/bin/python -m evaluation.evaluate benchmark \
   --model-path checkpoints/hart-0.7b-1024px/llm \
   --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
   --dataset-dir samples/mjhq-metadata \
@@ -350,15 +349,15 @@ Each configuration starts in a fresh process. After warmup, each trial generates
 
 For both models, `end_to_end_seconds` measures synchronized wall time around the full request, including seeding, text encoding, generation, and per-request setup and cleanup. Model loading, warmups, memory sampler setup, PNG writes and scoring fall outside the timer. The text and generation columns are inner stage measurements. Reports with `end_to_end_scope: synchronized_full_request` in `metadata.json` use this definition. Earlier reports summed the two stages. Use the same timing definition on both sides of a speedup comparison.
 
-Add `--profile` to the same command to time transformer grid scales, residual diffusion, decoding, and CPU resize fallback during the generation that produces the scored images. See `matrix/stage_timings.csv` for stage durations and `matrix/fallback_events.csv` for individual resize events. The `profile` column identifies instrumented runs. GPU synchronization at stage boundaries can affect latency and throughput, so use the same setting for both models in a comparison. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
+Add `--profile` to the same command to time transformer grid scales, residual diffusion, decoding, and CPU resize fallback during the generation that produces the scored images. See `stage_timings.csv` for stage durations and `fallback_events.csv` for individual resize events. The `profile` column identifies instrumented runs. GPU synchronization at stage boundaries can affect latency and throughput, so use the same setting for both models in a comparison. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
 
 Results are written under the supplied output directory:
 
 ```text
-mjhq-performance-prompts.jsonl  # MJHQ IDs/categories/prompts/seeds used
-matrix/summary.csv              # graph-ready aggregate metrics
-matrix/trials.csv               # raw trials and prompt IDs/categories
-matrix/fallback_events.csv      # detailed MPS fallback timing
+manifest.jsonl       # complete selected prompt manifest
+summary.csv          # graph-ready aggregate metrics
+trials.csv           # raw trials and prompt IDs/categories
+fallback_events.csv  # detailed MPS fallback timing
 ```
 
 ### All five metrics on the same MJHQ prompts
@@ -366,22 +365,22 @@ matrix/fallback_events.csv      # detailed MPS fallback timing
 From the HART checkout, this command compares the baseline and the full optimized configuration on the fixed 20 development prompts and uses the local matching reference JPEGs:
 
 ```bash
-bash evaluation/run_mjhq_performance_evaluation.sh \
+.venv/bin/python -m evaluation.evaluate benchmark \
   --model-path checkpoints/hart-0.7b-1024px/llm \
   --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-dev20.jsonl \
   --reference-dir samples/mjhq-dev20-reference \
   --output-dir evaluation-results/mjhq-dev20-all-metrics \
-  --base --optimized --batch-size 1 --trials 20 --clip --fid
+  --base --optimized --batch-size 1 --prompt-schedule cycle --trials 20 --clip --fid
 ```
 
-Use a fresh output directory for each run. Read one row per configuration in `matrix/summary.csv`. The five columns are `median_end_to_end_seconds`, `median_throughput_images_per_second`, `sampled_peak_driver_bytes`, `mean_clip_cosine`, and `generation_fid`. With batch size 1, 20 prompts and two models, the run makes 40 measured generations. Default warmup adds two per model (44 total); `--warmup 0` gives exactly 40, including first-use costs. Report FID with `quality_sample_count` (here, **FID-20**). Small sets are useful for development; use more images for distribution-level quality claims.
+Use a fresh output directory for each run. Read one row per configuration in `summary.csv`. The five columns are `median_end_to_end_seconds`, `median_throughput_images_per_second`, `sampled_peak_driver_bytes`, `mean_clip_cosine`, and `generation_fid`. With batch size 1, 20 prompts and two models, the run makes 40 measured generations. Default warmup adds two per model (44 total); `--warmup 0` gives exactly 40, including first-use costs. Report FID with `quality_sample_count` (here, **FID-20**). Small sets are useful for development; use more images for distribution-level quality claims.
 
-- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
+- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. With the cyclic schedule, scoring uses the first **min(manifest length, trials × batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `quality/prompts.jsonl` records the selection in PNG index order.
 - **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Both selected models use identical batch ordering and seeds. HART uses one seed per batch, so changing batch size can change the image for a given ID.
-- **CLIP only.** Use `--clip`. It needs no reference JPEGs and defaults to `checkpoints/clip-vit-base-patch32`. Use `--clip-model` to override the checkpoint. Per-image raw cosines are in `matrix/metadata.json`.
+- **CLIP only.** Use `--clip`. It needs no reference JPEGs and defaults to `checkpoints/clip-vit-base-patch32`. Use `--clip-model` to override the checkpoint. Per-image raw cosines are in `metadata.json`.
 - **FID only.** Use `--fid --reference-dir PATH`. The CPU scorer uses Clean-FID (tested with `clean-fid==0.1.35`) in clean mode with Inception v3. Install it in the evaluation environment if needed. The reference root may contain a larger extracted MJHQ collection, with category subdirectories. It must contain exactly one JPEG or PNG named for each selected MJHQ ID. Extra IDs are ignored. Missing or ambiguous matches and sets smaller than two are rejected before generation.
 
-Both flags together enable both scores. Omitting them keeps the performance-only workflow. Scoring runs on CPU after inference workers have exited. The wrapper does not download the reference-image archive.
+Both flags together enable both scores. Omitting them keeps the performance-only workflow. Scoring runs on CPU after inference workers have exited. The benchmark downloads only missing MJHQ metadata.
 
 Use the [block-run instructions](experiments/mjhq100/README.md) to reproduce the 100-prompt comparison with cooldowns and per-image checkpoints.
