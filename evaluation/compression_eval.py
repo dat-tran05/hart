@@ -97,6 +97,7 @@ def sampled_live_memory(model, interval: float = 0.005):
             h.remove()
 
 
+@torch.inference_mode()
 def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: int):
     """Same text path as evaluation.runner.generate, timed with MPS synchronization."""
     with torch.autocast(device_type=device.type, enabled=dtype == torch.float16, dtype=torch.float16):
@@ -104,8 +105,9 @@ def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: 
         started = perf_counter()
         _, mask, position_ids, context = encode_prompts(
             [prompt], text_model, tokenizer, max_token_length, llm_system_prompt, True)
+        context = context.to(dtype)
         synchronize(device)
-    return (mask, position_ids, context.to(dtype)), perf_counter() - started
+    return (mask, position_ids, context), perf_counter() - started
 
 
 @torch.inference_mode()
@@ -243,8 +245,7 @@ def main() -> int:
             else:
                 context, text_seconds = encoded[record["id"]]
             image, generation_seconds = generate_from_context(model, context, int(record["seed"]) + args.seed_offset, device, dtype, args.cfg)
-            return image, {"text_encoding_seconds": text_seconds, "generation_seconds": generation_seconds,
-                           "end_to_end_seconds": text_seconds + generation_seconds}
+            return image, {"text_encoding_seconds": text_seconds, "generation_seconds": generation_seconds}
 
         for record in warmup_records:
             run(record)
@@ -252,13 +253,21 @@ def main() -> int:
         rows = []
         for index, record in enumerate(records):
             with sampled_driver_memory(model) as peaks, sampled_live_memory(model) as live:
+                synchronize(device)
+                started = perf_counter()
                 image, timings = run(record)
+                synchronize(device)
+                elapsed = perf_counter() - started
+                if not args.keep_text_encoder:
+                    elapsed += timings["text_encoding_seconds"]
+                timings["end_to_end_seconds"] = elapsed
             pixels = image_to_uint8(image[0])
             save_quality_image(image[0], quality_dir / f"{index:05d}.png")  # scorer's uint8 convention
             del image
             path = out / f"{record['id']}.png"
             Image.fromarray(pixels).save(path)
-            row = {"id": record["id"], "category": record.get("category", ""), **timings,
+            row = {"id": record["id"], "category": record.get("category", ""),
+                   "seed": int(record["seed"]) + args.seed_offset, **timings,
                    "finite": True, "peak_driver_gib": max(peaks.values()) / 2**30,
                    "peak_live_gib": live["bytes"] / 2**30, "swap_used_mib": swap_used_mib()}
             reference = baseline_dir / f"{record['id']}.png"
@@ -313,6 +322,8 @@ def main() -> int:
             summary["generation_fid"] = quality.get("generation_fid")
             report["quality"] = quality
 
+        report["end_to_end_scope"] = ("synchronized_full_request" if args.keep_text_encoder
+                                      else "preencoded_text_plus_synchronized_request")
         report["text_encoder"] = text_report
         (out / "results.json").write_text(json.dumps({"summary": summary, "report": report, "rows": rows}, indent=2, default=str))
         new_file = not summary_path.exists()
