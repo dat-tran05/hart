@@ -7,6 +7,7 @@ usage() {
   cat <<'EOF'
 Usage:
   bash evaluation/run_mjhq_performance_evaluation.sh \
+    --base --optimized \
     --model-path /path/to/hart-0.7b-1024px/llm \
     --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
     --dataset-dir /shared/MJHQ-30K-metadata \
@@ -25,9 +26,11 @@ Options:
   --reference-dir PATH    Extracted MJHQ JPEGs/PNGs named by ID (required for --fid).
   --clip-model PATH       CLIP checkpoint (default: checkpoints/clip-vit-base-patch32).
   --per-category N        MJHQ prompts per category (default: 10).
-  --batch-sizes LIST      Comma-separated batch sizes (default: 1,2).
+  --batch-size N          Positive batch size shared by all selected models (default: 1).
   --ema-modes LIST        no-ema (default), ema, or both comma-separated.
-  --model-modes LIST      baseline,finalist (default); finalist uses fused rotary + RMSNorm.
+  --base                  Evaluate original HART.
+  --optimized             Evaluate optimized HART on MPS (batch 1, FP16, non-EMA).
+                          Select --base, --optimized, or both.
   --warmup N              Warm-up generations per matrix cell (default: 2).
   --trials N              Timed batches per configuration (default: 10).
   --profile               Record stage and fallback timings during each generation.
@@ -44,9 +47,10 @@ PROMPTS=""
 CLIP_MODEL="checkpoints/clip-vit-base-patch32"
 MATRIX_ARGS=()
 PER_CATEGORY=10
-BATCH_SIZES="1,2"
+BATCH_SIZE=1
 EMA_MODES="no-ema"
-MODEL_MODES="baseline,finalist"
+BASE=0
+OPTIMIZED=0
 WARMUP=2
 TRIALS=10
 PYTHON_BIN="${PYTHON_BIN:-}"
@@ -63,8 +67,9 @@ while [[ $# -gt 0 ]]; do
     --clip-model) CLIP_MODEL=${2:?missing value}; shift 2 ;;
     --per-category) PER_CATEGORY=${2:?missing value}; shift 2 ;;
     --ema-modes) EMA_MODES=${2:?missing value}; shift 2 ;;
-    --model-modes) MODEL_MODES=${2:?missing value}; shift 2 ;;
-    --batch-sizes) BATCH_SIZES=${2:?missing value}; shift 2 ;;
+    --base) BASE=1; MATRIX_ARGS+=("$1"); shift ;;
+    --optimized) OPTIMIZED=1; MATRIX_ARGS+=("$1"); shift ;;
+    --batch-size) BATCH_SIZE=${2:?missing value}; shift 2 ;;
     --warmup) WARMUP=${2:?missing value}; shift 2 ;;
     --trials) TRIALS=${2:?missing value}; shift 2 ;;
     --python) PYTHON_BIN=${2:?missing value}; shift 2 ;;
@@ -72,6 +77,19 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if (( !BASE && !OPTIMIZED )); then
+  echo "Select --base, --optimized, or both." >&2
+  exit 2
+fi
+if [[ ! "$BATCH_SIZE" =~ ^0*[1-9][0-9]*$ ]]; then
+  echo "--batch-size must be a positive integer." >&2
+  exit 2
+fi
+if (( OPTIMIZED )) && [[ ! "$BATCH_SIZE" =~ ^0*1$ || "${EMA_MODES//[[:space:]]/}" != no-ema ]]; then
+  echo "Optimized inference requires --batch-size 1 and --ema-modes no-ema." >&2
+  exit 2
+fi
 
 [[ -n "$MODEL_PATH" && -n "$TEXT_MODEL_PATH" && ( -n "$DATASET_DIR" || -n "$PROMPTS" ) && -n "$OUTPUT_DIR" ]] || {
   usage >&2; exit 2;
@@ -117,15 +135,14 @@ fi
 
 MATRIX_ARGS+=(--clip-model "$CLIP_MODEL")
 
-"$PYTHON_BIN" -m evaluation.profile_mps_matrix \
+"$PYTHON_BIN" -m evaluation.evaluate_mps \
   --model-path "$MODEL_PATH" \
   --text-model-path "$TEXT_MODEL_PATH" \
   --prompts "$MANIFEST" \
   --prompt-schedule cycle \
   --precisions float16 \
   --ema-modes "$EMA_MODES" \
-  --model-modes "$MODEL_MODES" \
-  --batch-sizes "$BATCH_SIZES" \
+  --batch-size "$BATCH_SIZE" \
   --warmup "$WARMUP" \
   --trials "$TRIALS" \
   "${MATRIX_ARGS[@]}" \

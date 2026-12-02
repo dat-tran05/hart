@@ -45,7 +45,7 @@ def resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
-def load_models(model_path: str, text_model_path: str, device: torch.device, dtype: torch.dtype, use_ema: bool) -> tuple[Any, Any, Any]:
+def load_models(model_path: str, text_model_path: str, device: torch.device, dtype: torch.dtype, use_ema: bool, *, optimized: bool = False, defer_text_streaming: bool = False) -> tuple[Any, Any, Any]:
     model = HARTForT2I.from_pretrained(model_path)
     if use_ema:
         ema_path = os.path.join(model_path, "ema_model.bin")
@@ -54,24 +54,36 @@ def load_models(model_path: str, text_model_path: str, device: torch.device, dty
         except TypeError:  # compatibility with older supported PyTorch releases
             state_dict = torch.load(ema_path, map_location="cpu")
         model.load_state_dict(state_dict)
+    if optimized:
+        model.attn_bias_for_masking = None
+        model.release_scale_logits = True
+        vae = model.vae_proxy[0]
+        del vae.encoder, vae.quant_conv
     model = model.to(device=device, dtype=dtype)
     # vae_proxy is a tuple and is not moved by Module.to().
     model.vae_proxy[0].to(device=device, dtype=dtype)
     model.eval()
     tokenizer = AutoTokenizer.from_pretrained(text_model_path)
-    text_model = AutoModel.from_pretrained(text_model_path).to(device=device, dtype=dtype)
+    text_model = AutoModel.from_pretrained(text_model_path)
+    if optimized and not defer_text_streaming:
+        from evaluation.experiments.optimized.generation_memory import prepare_text_model, stream_mlp_weights
+
+        prepare_text_model(text_model, text_model_path)
+        stream_mlp_weights(text_model, text_model_path)
+    text_model = text_model.to(device=device, dtype=dtype)
     text_model.eval()
     return model, text_model, tokenizer
 
 
-def generate(model: Any, text_model: Any, tokenizer: Any, prompts: list[str], seed: int, device: torch.device, dtype: torch.dtype, max_token_length: int, cfg: float, more_smooth: bool, *, stage_timer=nullcontext) -> tuple[torch.Tensor, dict[str, float]]:
+def generate(model: Any, text_model: Any, tokenizer: Any, prompts: list[str], seed: int, device: torch.device, dtype: torch.dtype, max_token_length: int, cfg: float, more_smooth: bool, *, stage_timer=nullcontext, text_encoder=None) -> tuple[torch.Tensor, dict[str, float]]:
     """Generate images and synchronized stage timings, excluding PNG I/O."""
     set_seed(seed)
     autocast_enabled = device.type in {"cuda", "mps"} and dtype == torch.float16
     with torch.inference_mode(), torch.autocast(device_type=device.type, enabled=autocast_enabled, dtype=torch.float16):
         synchronize(device)
         started = perf_counter()
-        _, context_mask, context_position_ids, context_tensor = encode_prompts(
+        encoder = encode_prompts if text_encoder is None else text_encoder
+        _, context_mask, context_position_ids, context_tensor = encoder(
             prompts, text_model, tokenizer, max_token_length, llm_system_prompt, True
         )
         synchronize(device)

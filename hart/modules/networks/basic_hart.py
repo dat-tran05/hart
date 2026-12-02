@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from hart.modules.networks.mps_late_kv import try_append
 from hart.modules.networks.mps_rope import apply_packed_rotary
 from hart.modules.networks.utils import DropPath, drop_path
 
@@ -1012,12 +1013,14 @@ class LlamaAttention(nn.Module):
         )
 
         self.use_fused_rope = False
+        self.active_mps_late_kv = None
         self.use_static_cache = False
         self.cache_length = 0
         # only used during inference
         self.caching, self.cached_k, self.cached_v = False, None, None
 
     def kv_caching(self, enable: bool):
+        self.active_mps_late_kv = None
         self.cache_length = 0
         self.caching, self.cached_k, self.cached_v = enable, None, None
 
@@ -1137,10 +1140,18 @@ class LlamaAttention(nn.Module):
             if key not in scale_tables:
                 scale_tables[key] = self.rotary_tables(v, si, context_position_ids, m_maskgit)
             cos, sin = scale_tables[key]
+        prepared = None
         if (self.use_fused_rope and not self.attn_l2_norm and dim_unsqueeze == 1
                 and qkv.device.type == "mps" and qkv.dtype == torch.float16
                 and self.head_dim == 64 and torch.is_inference_mode_enabled()):
-            q, k = apply_packed_rotary(qkv, cos, sin)
+            if (self.active_mps_late_kv and self.caching and not self.use_static_cache
+                    and not self.training and attn_bias is None):
+                prepared = try_append(self.active_mps_late_kv, qkv, cos, sin, self.cached_k, self.cached_v)
+            if prepared is None:
+                q, k = apply_packed_rotary(qkv, cos, sin)
+            else:
+                q, k, v = prepared
+                self.cached_k, self.cached_v = k, v
         else:
             q, k = apply_rotary_pos_emb(q, k, cos, sin, unsqueeze_dim=dim_unsqueeze)
         ################## Use naive rotary embedding ##################
@@ -1190,7 +1201,7 @@ class LlamaAttention(nn.Module):
         #     raise NotImplementedError
         ################## Use optimized rotary embedding ##################
 
-        if self.caching:
+        if self.caching and prepared is None:
             if self.use_static_cache:
                 k, v = self._append_static_kv(k, v, dim_cat)
             elif self.cached_k is None:
@@ -1224,7 +1235,7 @@ class LlamaAttention(nn.Module):
             ).view(B, L, C)
         else:
             oup = (
-                slow_attn(
+                getattr(self, "mps_sdpa", slow_attn)(
                     query=q,
                     key=k,
                     value=v,

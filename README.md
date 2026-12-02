@@ -10,8 +10,7 @@ Our goals are to:
 - Optimize inference latency and memory usage.
 - Evaluate image quality and runtime performance against a baseline.
 
-**Status:** Mac runtime support is under development. The original
-installation instructions below target NVIDIA CUDA.
+For Mac inference, follow the [Apple Silicon setup and first evaluation](evaluation/README.md#mac-setup). The original installation instructions below target NVIDIA CUDA.
 
 The original HART paper, implementation, and pretrained models are
 credited to the authors listed below.

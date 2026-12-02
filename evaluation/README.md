@@ -1,8 +1,72 @@
 # Apple Silicon evaluation tools
 
-These tools implement the first three deployment-evaluation gates: smoke correctness, FP16/FP32 comparison, and auditing the known MPS-to-CPU interpolation fallback. They assume the HART model and Qwen text-model directories have already been downloaded.
+## Mac setup
 
-Run these commands from the repository root on an Apple Silicon Mac.
+Use an Apple Silicon Mac with an arm64 terminal (`uname -m` should print `arm64`). The pinned PyTorch wheel requires macOS 14 or later. The specialized late-grid attention kernel additionally requires macOS 26.2 or later and a passing on-device check. The evaluator can use native attention when that check fails. The reference environment used an M3 Max, macOS 26.6.2, Python 3.11.12 and PyTorch 2.15.0 (`d0f2af8`).
+
+**1. Get the fork and create the environment.** Install `uv` using Homebrew (`brew install uv`) or the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). Clone the project:
+
+```bash
+git clone https://github.com/dat-tran05/hart.git
+cd hart
+```
+
+While PR #2 is open, run `git switch dat/optimized-inference` in that checkout. After it merges, use `main`. Create the environment once:
+
+```bash
+uv venv --python 3.11.12 .venv
+uv pip install --python .venv/bin/python --index-url https://pypi.org/simple -r evaluation/requirements-mac.txt
+```
+
+Run the evaluator from the repository root. The Mac requirements include inference and quality-scoring dependencies. The root `pyproject.toml` pins the upstream CUDA environment.
+
+**2. Check the GPU before downloading weights.** This compiles and runs a tiny Metal kernel on the active device:
+
+```bash
+.venv/bin/python - <<'PYTHON'
+import torch
+
+assert torch.backends.mps.is_available(), "PyTorch cannot access Metal in this process"
+x = torch.zeros(1, device="mps")
+lib = torch.mps.compile_shader("kernel void probe(device float* x) { x[0] = 1.0f; }")
+lib.probe(x, threads=1)
+assert x.item() == 1.0
+print(torch.backends.mps.get_name(), torch.__version__, torch.version.git_version)
+PYTHON
+```
+
+**3. Download the original checkpoints once.** These revisions match the evaluation environment. HART expects `llm/` and `tokenizer/` side by side, and the optimized loader reads Qwen’s original safetensors shards.
+
+```bash
+.venv/bin/hf download mit-han-lab/hart-0.7b-1024px \
+  llm/config.json llm/pytorch_model.bin tokenizer/config.json tokenizer/pytorch_model.bin \
+  --revision b1521ff1449d6817c685b08614c554e7a5b5b8eb --local-dir checkpoints/hart-0.7b-1024px
+.venv/bin/hf download mit-han-lab/Qwen2-VL-1.5B-Instruct \
+  --revision 6e5b5399a390528a3b2c9f5109fb795553d3db71 --local-dir checkpoints/Qwen2-VL-1.5B-Instruct
+```
+
+**4. Verify both models on one prompt.** Each model gets one warmup and one timed request using the first prompt from the checked-in manifest. Use a fresh output directory each time.
+
+```bash
+bash evaluation/run_mjhq_performance_evaluation.sh \
+  --base --optimized --batch-size 1 \
+  --model-path checkpoints/hart-0.7b-1024px/llm \
+  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
+  --prompts evaluation/prompts/mjhq-dev20.jsonl \
+  --warmup 1 --trials 1 --output-dir evaluation-results/mac-smoke
+```
+
+Look for two `success` rows in `evaluation-results/mac-smoke/matrix/summary.csv`. For the 20-prompt comparison, use `--trials 20` and a new output directory. Share the chip, macOS version and `matrix/metadata.json` with your results. To collect quality scores as well, download the CLIP checkpoint below and follow [All five metrics](#all-five-metrics-on-the-same-mjhq-prompts) for the matching MJHQ reference images.
+
+```bash
+.venv/bin/hf download openai/clip-vit-base-patch32 \
+  config.json preprocessor_config.json merges.txt vocab.json tokenizer.json tokenizer_config.json special_tokens_map.json pytorch_model.bin \
+  --revision 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268 --local-dir checkpoints/clip-vit-base-patch32
+```
+
+## Optimized MPS inference
+
+Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
 
 ## One-command pre-optimization suite
 
@@ -128,7 +192,7 @@ images and report the sample count alongside the score.
 
 ## Graph-ready performance matrix
 
-`profile_mps_matrix.py` runs each precision/EMA/batch-size cell in a fresh Python
+`evaluate_mps.py` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
 - `trials.csv`: one row per timed batch, with optional fallback diagnostics;
@@ -136,15 +200,15 @@ process, records out-of-memory cells without stopping the matrix, and writes:
 - `fallback_events.csv`: one row per MPS-to-CPU interpolation fallback;
 - `metadata.json`: the complete raw results and matrix configuration.
 
-Compare the baseline and finalist at FP16 on this Mac:
+Compare the baseline and optimized model at FP16 on this Mac:
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float16 \
   --ema-modes no-ema \
-  --model-modes baseline,finalist --batch-sizes 1,2 \
+  --base --optimized --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp16-matrix
 ```
@@ -152,12 +216,12 @@ python3 -m evaluation.profile_mps_matrix \
 For a batch-one FP32 comparison, run a separate smaller matrix:
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float32 \
   --ema-modes no-ema \
-  --batch-sizes 1 \
+  --base --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp32-batch1
 ```
@@ -206,12 +270,12 @@ The manifest builder interleaves categories, so the first ten batch-one trials
 cover all ten MJHQ categories once rather than repeatedly measuring one category.
 
 ```bash
-python3 -m evaluation.profile_mps_matrix \
+python3 -m evaluation.evaluate_mps \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-per-category-10.jsonl \
   --prompt-schedule cycle \
-  --precisions float16 --ema-modes no-ema --batch-sizes 1,2 \
+  --base --precisions float16 --ema-modes no-ema --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mjhq-performance-matrix
 ```
@@ -222,7 +286,7 @@ and reference JPEGs are useful for a separate full-dataset evaluation.
 
 ### One-command Bash runner
 
-The wrapper defaults to FP16, the stored checkpoint weights, baseline and finalist, and batch sizes 1 and 2. It downloads the MJHQ metadata and builds a 100-prompt manifest. The finalist enables fused rotary and the fused RMSNorm tail. Both modes use the original CPU resize and decoder. From the checkout on this Mac:
+The wrapper uses FP16 and defaults to the stored non-EMA weights. This example builds a 100-prompt manifest from MJHQ metadata and evaluates the baseline at batch 2.
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \
@@ -230,12 +294,14 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
   --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
   --dataset-dir samples/mjhq-metadata \
   --output-dir evaluation-results/mjhq-performance \
-  --per-category 10 --batch-sizes 1,2 --trials 10
+  --base --per-category 10 --batch-size 2 --trials 10
 ```
 
-Select `--model-modes baseline` for a baseline-only run. Use `--ema-modes no-ema,ema` only with an `ema_model.bin` in the HART model directory. Larger batches are opt-in. With ten trials, batch 1 times ten distinct prompts and batch 2 times twenty. Each mode uses the same IDs and generation seeds at a given batch size.
+With this manifest, ten trials time ten distinct prompts at batch 1 or twenty at batch 2. Larger batches are available with `--base` alone. To compare stored and EMA weights on the baseline, supply `--ema-modes no-ema,ema` and an `ema_model.bin` in the HART model directory.
 
 Each configuration starts in a fresh process. After warmup, each trial generates its batch once. The runner samples Metal driver allocation every 10 ms and at the decoder boundary during that generation. The summary's `sampled_peak_driver_bytes` is the largest sampled value across all timed trials. The other allocation columns are post-generation snapshots.
+
+For both models, `end_to_end_seconds` measures synchronized wall time around the full request, including seeding, text encoding, generation, and per-request setup and cleanup. Model loading, warmups, memory sampler setup, PNG writes and scoring fall outside the timer. The text and generation columns are inner stage measurements. Reports with `end_to_end_scope: synchronized_full_request` in `metadata.json` use this definition. Earlier reports summed the two stages. Use the same timing definition on both sides of a speedup comparison.
 
 Add `--profile` to the same command to time transformer grid scales, residual diffusion, decoding, and CPU resize fallback during the generation that produces the scored images. See `matrix/stage_timings.csv` for stage durations and `matrix/fallback_events.csv` for individual resize events. The `profile` column identifies instrumented runs. GPU synchronization at stage boundaries can affect latency and throughput, so use the same setting for both models in a comparison. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
 
@@ -250,7 +316,7 @@ matrix/fallback_events.csv      # detailed MPS fallback timing
 
 ### All five metrics on the same MJHQ prompts
 
-From the HART checkout, this command compares baseline and fused rotary + RMSNorm on the fixed 20 development prompts and uses the local matching reference JPEGs:
+From the HART checkout, this command compares the baseline and the full optimized configuration on the fixed 20 development prompts and uses the local matching reference JPEGs:
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \
@@ -259,16 +325,16 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
   --prompts evaluation/prompts/mjhq-dev20.jsonl \
   --reference-dir samples/mjhq-dev20-reference \
   --output-dir evaluation-results/mjhq-dev20-all-metrics \
-  --model-modes baseline,finalist --batch-sizes 1 --trials 20 --clip --fid
+  --base --optimized --batch-size 1 --trials 20 --clip --fid
 ```
 
 Use a fresh output directory for each run. Read one row per configuration in `matrix/summary.csv`. The five columns are `median_end_to_end_seconds`, `median_throughput_images_per_second`, `sampled_peak_driver_bytes`, `mean_clip_cosine`, and `generation_fid`. With batch size 1, 20 prompts and two models, the run makes 40 measured generations. Default warmup adds two per model (44 total); `--warmup 0` gives exactly 40, including first-use costs. Report FID with `quality_sample_count` (here, **FID-20**). Small sets are useful for development; use more images for distribution-level quality claims.
 
-- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × smallest batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
-- **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Baseline and finalist use identical batch ordering and seeds at a given batch size. HART uses one seed per batch, so changing batch size can change the image for a given ID.
+- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
+- **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Both selected models use identical batch ordering and seeds. HART uses one seed per batch, so changing batch size can change the image for a given ID.
 - **CLIP only.** Use `--clip`. It needs no reference JPEGs and defaults to `checkpoints/clip-vit-base-patch32`. Use `--clip-model` to override the checkpoint. Per-image raw cosines are in `matrix/metadata.json`.
 - **FID only.** Use `--fid --reference-dir PATH`. The CPU scorer uses Clean-FID (tested with `clean-fid==0.1.35`) in clean mode with Inception v3. Install it in the evaluation environment if needed. The reference root may contain a larger extracted MJHQ collection, with category subdirectories. It must contain exactly one JPEG or PNG named for each selected MJHQ ID. Extra IDs are ignored. Missing or ambiguous matches and sets smaller than two are rejected before generation.
 
 Both flags together enable both scores. Omitting them keeps the performance-only workflow. Scoring runs on CPU after inference workers have exited. The wrapper does not download the reference-image archive.
 
-The [100-prompt M3 Max report](../docs/results/mjhq100/README.md) includes per-prompt measurements and quality scores. The [block-run instructions](experiments/mjhq100/README.md) reproduce that comparison with cooldowns and per-image checkpoints.
+Use the [block-run instructions](experiments/mjhq100/README.md) to reproduce the 100-prompt comparison with cooldowns and per-image checkpoints.

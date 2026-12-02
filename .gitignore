@@ -161,7 +161,7 @@ cython_debug/
 
 # Result files
 *.csv
-!docs/results/mjhq100/trials.csv
+/docs/results/
 
 ckpts/
 checkpoints/
