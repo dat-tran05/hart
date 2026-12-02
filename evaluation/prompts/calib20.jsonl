@@ -1,0 +1,20 @@
+{"id": "calib-animals-1", "category": "animals", "prompt": "a red fox curled up asleep in fresh snow, soft morning light, wildlife photography", "seed": 9001}
+{"id": "calib-animals-2", "category": "animals", "prompt": "cute cartoon octopus holding a tiny umbrella, pastel colors, sticker style", "seed": 9002}
+{"id": "calib-art-1", "category": "art", "prompt": "an oil painting of a crowded harbor at dusk in the style of impressionism, thick brush strokes", "seed": 9003}
+{"id": "calib-art-2", "category": "art", "prompt": "surreal floating islands made of books above a purple ocean, digital art, highly detailed", "seed": 9004}
+{"id": "calib-fashion-1", "category": "fashion", "prompt": "runway model wearing an oversized emerald trench coat, editorial photo, studio lighting", "seed": 9005}
+{"id": "calib-fashion-2", "category": "fashion", "prompt": "close-up of handmade leather boots with brass buckles on a wooden floor, 4k", "seed": 9006}
+{"id": "calib-food-1", "category": "food", "prompt": "a bowl of ramen with a soft boiled egg, steam rising, top-down food photography", "seed": 9007}
+{"id": "calib-food-2", "category": "food", "prompt": "stack of blueberry pancakes with maple syrup dripping, bright kitchen, shallow depth of field", "seed": 9008}
+{"id": "calib-indoor-1", "category": "indoor", "prompt": "minimalist scandinavian living room with a large window, white walls, potted fig tree", "seed": 9009}
+{"id": "calib-indoor-2", "category": "indoor", "prompt": "an old library with spiral staircases and warm lamps, cinematic, volumetric light", "seed": 9010}
+{"id": "calib-landscape-1", "category": "landscape", "prompt": "desert canyon at golden hour with a winding river, aerial view, hyper realistic", "seed": 9011}
+{"id": "calib-landscape-2", "category": "landscape", "prompt": "misty pine forest on a rainy morning, moody atmosphere, 8k", "seed": 9012}
+{"id": "calib-logo-1", "category": "logo", "prompt": "flat vector logo of a mountain and a coffee cup, simple, two colors, white background", "seed": 9013}
+{"id": "calib-logo-2", "category": "logo", "prompt": "minimal geometric owl logo, line art, black on white", "seed": 9014}
+{"id": "calib-people-1", "category": "people", "prompt": "portrait of an elderly fisherman with a white beard, dramatic side lighting, 85mm", "seed": 9015}
+{"id": "calib-people-2", "category": "people", "prompt": "a group of friends laughing around a campfire at night, candid photo", "seed": 9016}
+{"id": "calib-plants-1", "category": "plants", "prompt": "macro shot of dew drops on a fern leaf, vivid green, bokeh background", "seed": 9017}
+{"id": "calib-plants-2", "category": "plants", "prompt": "a field of sunflowers under a stormy sky, wide angle", "seed": 9018}
+{"id": "calib-vehicles-1", "category": "vehicles", "prompt": "a vintage red convertible parked on a coastal road, sunny day, retro photo", "seed": 9019}
+{"id": "calib-vehicles-2", "category": "vehicles", "prompt": "futuristic maglev train speeding through a neon city at night, motion blur", "seed": 9020}
