@@ -89,14 +89,14 @@ Explicit switches override preset and runtime defaults in either argument order.
 
 Each directory contains the selected manifest, ID-named PNGs, resolved flags and per-image measurements in `results.json`, and a `summary.csv`. The default timer adds each prompt's text encoding time to its synchronized image request. Memory sampling covers generation after Qwen is freed. `--profile` adds synchronization within that same generation. Use the same profiling and memory settings for both timing runs. `--compare-to` reads existing outputs, checks IDs and seeds, and reports pixel matches and paired metrics in `comparison.json`. Earlier compression runs are accepted when you point to the directory containing their `results.json`.
 
+For the 100-prompt evaluation, add `--prompts evaluation/prompts/mjhq-eval100.jsonl` and use matching reference images for FID. The [eval100 example](../hart/compression/README.md#final-configurations-on-another-mac) runs all four presets.
+
 ### Other evaluation commands
 
 | Command | Purpose |
 | --- | --- |
 | `evaluation.evaluate benchmark` | Repeated trials, multiple batch sizes across invocations, FP32/EMA studies, and base/optimized runtime matrices |
 | `evaluation.profile_mps` | Dedicated stage and fallback profiling |
-| `evaluation.compression_eval` | Compatibility CLI for existing multi-recipe commands and result layouts |
-| `run_compression_eval100.sh` | Sweep selected presets on the checked-in evaluation set |
 | `run_mjhq_performance_evaluation.sh` | Historical MJHQ benchmark command with category-balanced selection |
 
 ## Optimized MPS benchmark

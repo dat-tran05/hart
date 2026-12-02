@@ -33,7 +33,7 @@ RUNTIME_FLAGS = {
 }
 
 
-def parse_args(argv, *, legacy=False):
+def parse_args(argv):
     parser = argparse.ArgumentParser(description="Evaluate one HART experiment on a fixed manifest. "
                                      "Use the benchmark subcommand for repeated trials or larger batches.",
                                      allow_abbrev=False)
@@ -52,10 +52,7 @@ def parse_args(argv, *, legacy=False):
 
     compression = parser.add_argument_group("weight compression and pruning")
     compression.add_argument("--preset", choices=PRESETS, default="dense")
-    if legacy:
-        compression.add_argument("--recipes", nargs="+", help="Historical multi-recipe sweep")
-    else:
-        compression.add_argument("--hart-recipe", help="HART quantization and pruning, e.g. w=4,g=64,awq_clip=1")
+    compression.add_argument("--hart-recipe", help="HART quantization and pruning, e.g. w=4,g=64,awq_clip=1")
     compression.add_argument("--text-quant", help="Qwen quantization, e.g. w=4,g=128,awq=1,clip=1,emb=1")
     compression.add_argument("--calibration", type=Path)
     compression.add_argument("--text-calibration", type=Path, default=Path("evaluation/prompts/calib20.jsonl"))
@@ -100,10 +97,6 @@ def parse_args(argv, *, legacy=False):
     defaults.update(PRESETS[selected.preset])
     parser.set_defaults(**defaults)
     args = parser.parse_args(argv)
-    if legacy and not args.recipes and not any(v == "--preset" or v.startswith("--preset=") for v in argv):
-        parser.error("Select --recipes or --preset")
-    if not legacy or not args.recipes:
-        args.recipes = [args.hart_recipe]
     if args.per_category is not None and (args.dataset_dir is None or args.per_category < 1):
         parser.error("--per-category requires --dataset-dir and a positive count")
     if args.prompts is None and args.dataset_dir is None:
@@ -111,7 +104,7 @@ def parse_args(argv, *, legacy=False):
     if args.limit < 0 or args.warmup < 0 or args.max_token_length <= 0:
         parser.error("Invalid prompt limit, warmup count or maximum token length")
     try:
-        recipes = [parse_recipe(s) for s in args.recipes]
+        recipe = parse_recipe(args.hart_recipe)
         parse_text_spec(args.text_quant)
         skipped = [int(i) for i in args.skip_blocks.split(",") if i.strip()]
     except ValueError as exc:
@@ -122,7 +115,7 @@ def parse_args(argv, *, legacy=False):
         parser.error("Invalid guidance truncation schedule")
     if args.diffusion_steps < 0 or args.skip_from_pn < 0:
         parser.error("Diffusion steps and skip grid must be nonnegative")
-    if any(recipe_needs_calibration(r) for r in recipes) and args.calibration is None:
+    if recipe_needs_calibration(recipe) and args.calibration is None:
         args.calibration = Path("checkpoints/calibration/calib20.pt")
     if args.calibration and not args.calibration.is_file():
         parser.error(f"Missing calibration statistics: {args.calibration}. Pass --calibration PATH.")

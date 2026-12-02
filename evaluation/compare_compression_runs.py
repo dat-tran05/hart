@@ -1,6 +1,6 @@
-"""Paired comparison of compression_eval runs against a dense baseline.
+"""Paired comparison of saved dataset runs against a dense baseline.
 
-Reads ``results.json`` from each run (written by ``evaluation.compression_eval``
+Reads ``results.json`` from each run (written by ``evaluation.evaluate``
 with ``--clip``), pairs images by prompt ID (same prompt and seed), and reports
 per configuration: storage, median/p95 latency, peak memory (live tensors and
 Metal driver), mean CLIP, the
@@ -8,7 +8,7 @@ paired CLIP difference against the baseline with a bootstrap interval over
 prompts, per-category differences and FID.
 
     python -m evaluation.compare_compression_runs --baseline dense \
-        --run dense=RUN/dense/dense --run fast=RUN/fast/dense ... \
+        --run dense=RUN/dense --run fast=RUN/fast ... \
         --output RUN/comparison
 """
 
@@ -25,7 +25,7 @@ def load_one(path: Path) -> dict:
     data = json.loads((path / "results.json").read_text())
     clip = {row["id"]: row["cosine"] for row in data["report"].get("quality", {}).get("clip_samples", [])}
     if not clip:
-        raise SystemExit(f"{path}: no per-image CLIP scores (run compression_eval with --clip)")
+        raise SystemExit(f"{path}: no per-image CLIP scores (run evaluation.evaluate with --clip)")
     return {"summary": data["summary"], "rows": {r["id"]: r for r in data["rows"]}, "clip": clip,
             "text": data["report"].get("text_encoder") or {}}
 

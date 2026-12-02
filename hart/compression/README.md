@@ -7,15 +7,15 @@ defaults, so a model is only changed by what the recipe string names, and `dense
 
 ```bash
 # dense baseline (nothing applied)
-.venv/bin/python -m evaluation.compression_eval --output-dir samples/my-run --recipes dense
+.venv/bin/python -m evaluation.evaluate --output-dir samples/dense --hart-recipe dense
 
 # turn things on by naming them; mix and match freely
-.venv/bin/python -m evaluation.compression_eval --output-dir samples/my-run \
+.venv/bin/python -m evaluation.evaluate --output-dir samples/pruned-w4 \
     --calibration checkpoints/calibration/calib20.pt \
-    --recipes dense "w=4,g=128" "ffn=0.1,w=4,g=128"
+    --hart-recipe "ffn=0.1,w=4,g=128" --compare-to samples/dense
 
 # the "fast" configuration: dense weights plus the speed options below
-.venv/bin/python -m evaluation.compression_eval --output-dir samples/fast --recipes dense \
+.venv/bin/python -m evaluation.evaluate --output-dir samples/fast --hart-recipe dense \
     --cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 \
     --diffusion-steps 4 --mps-experiment fused-rope --fused-rmsnorm
 ```
@@ -60,7 +60,7 @@ Order of application: structured pruning, unstructured pruning, then quantizatio
 
 ## Runtime options (not part of the recipe)
 
-These are flags of `python -m evaluation.compression_eval`, not recipe keys. The
+These are flags of `python -m evaluation.evaluate`, not recipe keys. The
 first three only change memory behaviour and never change the generated pixels;
 the others change the sampling or the text encoder and are marked as such.
 
@@ -80,7 +80,7 @@ the others change the sampling or the text encoder and are marked as such.
 
 ## Memory
 
-`compression_eval` records two peaks for every image, in `rows[].peak_live_gib` / `peak_driver_gib` and the summary's `max_peak_live_gib` / `max_peak_driver_gib`:
+`evaluation.evaluate` records two peaks for every image, in `rows[].peak_live_gib` / `peak_driver_gib` and the summary's `max_peak_live_gib` / `max_peak_driver_gib`:
 
 * **live**: bytes held by live tensors (`torch.mps.current_allocated_memory()`), read every 5 ms and after every transformer block and VAE decoder block. This is the MPS counterpart of Lab 1's `torch.cuda.max_memory_allocated()`; it can miss a spike inside one block, so it is a lower bound.
 * **driver**: `torch.mps.driver_allocated_memory()` polled every 10 ms, which also counts the allocator's cache of freed blocks (like CUDA's reserved memory). This is the "Sampled peak Metal memory" of the Mac inference branch.
@@ -89,14 +89,25 @@ Both cover generation only: in the default pipeline the prompts are encoded and 
 
 ## Final configurations on another Mac
 
-`evaluation/run_compression_eval100.sh` runs the four reported configurations (dense, fast, fast-small and smallest) on eval100. Each configuration runs in its own process, with the same prompts and seeds. The script then writes a paired comparison against dense to `<output-dir>/comparison.md`. It also records the chip, macOS, torch version, git revision and power source in `machine.json`, and keeps the Mac awake. A finished configuration is skipped when the script is re-run.
+After preparing calibration, run each preset on the same eval100 manifest and save it to its own fresh directory. Set `MJHQ_REFS` to the directory containing the matching reference images.
 
 ```bash
-bash evaluation/run_compression_eval100.sh --output-dir evaluation-results/compression-eval100-m3max
-bash evaluation/run_compression_eval100.sh --limit 2 --output-dir /tmp/smoke   # about 10 min check
+for preset in dense fast fast-small smallest; do
+  .venv/bin/python -m evaluation.evaluate --preset "$preset" \
+    --prompts evaluation/prompts/mjhq-eval100.jsonl \
+    --clip --fid --reference-dir "${MJHQ_REFS:?Set MJHQ_REFS to the MJHQ image directory}" \
+    --output-dir "evaluation-results/eval100/$preset" || break
+done
 ```
 
-`python -m evaluation.compare_compression_runs` makes the same table for any set of `compression_eval` runs.
+Once all four runs have finished, generate the paired report from their saved results.
+
+```bash
+.venv/bin/python -m evaluation.compare_compression_runs --baseline dense \
+  --run dense=evaluation-results/eval100/dense --run fast=evaluation-results/eval100/fast \
+  --run fast-small=evaluation-results/eval100/fast-small --run smallest=evaluation-results/eval100/smallest \
+  --output evaluation-results/eval100/comparison
+```
 
 ## Rules for adding an optimization
 
