@@ -170,7 +170,7 @@ def install_block_skip(model: nn.Module, spec: str, min_pn: int = 0) -> BlockSki
 
 
 def main() -> int:
-    from evaluation.compression_eval import encode, generate_from_context
+    from evaluation.dataset.inference import encode, generate_from_context
     from evaluation.runner import load_models
 
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

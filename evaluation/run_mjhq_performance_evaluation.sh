@@ -135,7 +135,7 @@ fi
 
 MATRIX_ARGS+=(--clip-model "$CLIP_MODEL")
 
-"$PYTHON_BIN" -m evaluation.evaluate_mps \
+"$PYTHON_BIN" -m evaluation.evaluate benchmark \
   --model-path "$MODEL_PATH" \
   --text-model-path "$TEXT_MODEL_PATH" \
   --prompts "$MANIFEST" \

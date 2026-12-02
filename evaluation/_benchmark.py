@@ -177,7 +177,7 @@ def worker(args: argparse.Namespace) -> int:
 
 def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, output: Path, prompts: Path) -> list[str]:
     return [
-        sys.executable, "-m", "evaluation.evaluate_mps", "--worker",
+        sys.executable, "-m", "evaluation.evaluate", "benchmark", "--worker",
         "--worker-output", str(output), "--model-path", args.model_path,
         "--text-model-path", args.text_model_path, "--prompts", str(prompts),
         "--optimized" if model_mode == "optimized" else "--base",
@@ -393,8 +393,8 @@ def parent(args: argparse.Namespace) -> int:
     return int(failed > 0)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m evaluation.evaluate benchmark", description=__doc__)
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--text-model-path", required=True)
     parser.add_argument("--output-dir", type=Path)
@@ -420,7 +420,7 @@ def main() -> int:
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--precision", choices=("float16", "float32"), help=argparse.SUPPRESS)
     parser.add_argument("--use-ema", action=argparse.BooleanOptionalAction, default=True, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not (args.base or args.optimized):
         parser.error("Select --base, --optimized, or both.")
     if args.batch_size < 1:
@@ -441,7 +441,3 @@ def main() -> int:
         return parent(args)
     except ValueError as error:
         parser.error(str(error))
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
