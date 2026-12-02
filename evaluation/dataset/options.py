@@ -35,7 +35,7 @@ RUNTIME_FLAGS = {
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="Evaluate one HART experiment on a fixed manifest. "
-                                     "Use the benchmark subcommand for repeated trials or larger batches.",
+                                     "Use benchmark for repeated trials or larger batches, and compare for saved dataset reports.",
                                      allow_abbrev=False)
     workload = parser.add_argument_group("workload")
     sources = workload.add_mutually_exclusive_group()

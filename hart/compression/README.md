@@ -103,7 +103,7 @@ done
 Once all four runs have finished, generate the paired report from their saved results.
 
 ```bash
-.venv/bin/python -m evaluation.compare_compression_runs --baseline dense \
+.venv/bin/python -m evaluation.evaluate compare --baseline dense \
   --run dense=evaluation-results/eval100/dense --run fast=evaluation-results/eval100/fast \
   --run fast-small=evaluation-results/eval100/fast-small --run smallest=evaluation-results/eval100/smallest \
   --output evaluation-results/eval100/comparison

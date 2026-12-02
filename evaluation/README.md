@@ -91,18 +91,29 @@ Each directory contains the selected manifest, ID-named PNGs, resolved flags and
 
 For the 100-prompt evaluation, add `--prompts evaluation/prompts/mjhq-eval100.jsonl` and use matching reference images for FID. The [eval100 example](../hart/compression/README.md#final-configurations-on-another-mac) runs all four presets.
 
+To compare completed experiments, pass their result directories to `compare`. The first run supplies the baseline unless you set `--baseline NAME`. The report includes latency, throughput, memory, and any recorded quality scores.
+
+```bash
+.venv/bin/python -m evaluation.evaluate compare \
+  --run fast-small=evaluation-results/fast-small \
+  --run optimized=evaluation-results/fast-small-optimized \
+  --output evaluation-results/runtime-comparison
+```
+
+This writes `runtime-comparison.md` and `runtime-comparison.json` using saved dataset results. Repeated-trial benchmarks write their own configuration table in `summary.csv`.
+
 ### Other evaluation commands
 
 | Command | Purpose |
 | --- | --- |
+| `evaluation.evaluate compare` | Compare saved dataset runs by ID and seed, with optional CLIP and FID scores |
 | `evaluation.evaluate benchmark` | Repeated trials, multiple batch sizes across invocations, FP32/EMA studies, and base/optimized runtime matrices |
 | `evaluation.profile_mps` | Dedicated stage and fallback profiling |
 | `run_mjhq_performance_evaluation.sh` | Historical MJHQ benchmark command with category-balanced selection |
 
 ## Optimized MPS benchmark
 
-
-Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
+Both the Bash runner and `python -m evaluation.evaluate benchmark` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
 
 ## One-command pre-optimization suite
 
@@ -228,7 +239,7 @@ images and report the sample count alongside the score.
 
 ## Graph-ready performance matrix
 
-`evaluate_mps.py` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
+`python -m evaluation.evaluate benchmark` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
 - `trials.csv`: one row per timed batch, with optional fallback diagnostics;
@@ -239,7 +250,7 @@ process, records out-of-memory cells without stopping the matrix, and writes:
 Compare the baseline and optimized model at FP16 on this Mac:
 
 ```bash
-python3 -m evaluation.evaluate_mps \
+python3 -m evaluation.evaluate benchmark \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float16 \
@@ -252,7 +263,7 @@ python3 -m evaluation.evaluate_mps \
 For a batch-one FP32 comparison, run a separate smaller matrix:
 
 ```bash
-python3 -m evaluation.evaluate_mps \
+python3 -m evaluation.evaluate benchmark \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float32 \
@@ -306,7 +317,7 @@ The manifest builder interleaves categories, so the first ten batch-one trials
 cover all ten MJHQ categories once rather than repeatedly measuring one category.
 
 ```bash
-python3 -m evaluation.evaluate_mps \
+python3 -m evaluation.evaluate benchmark \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-per-category-10.jsonl \

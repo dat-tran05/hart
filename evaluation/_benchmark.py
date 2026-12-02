@@ -177,7 +177,7 @@ def worker(args: argparse.Namespace) -> int:
 
 def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, output: Path, prompts: Path) -> list[str]:
     return [
-        sys.executable, "-m", "evaluation.evaluate_mps", "--worker",
+        sys.executable, "-m", "evaluation.evaluate", "benchmark", "--worker",
         "--worker-output", str(output), "--model-path", args.model_path,
         "--text-model-path", args.text_model_path, "--prompts", str(prompts),
         "--optimized" if model_mode == "optimized" else "--base",
@@ -394,7 +394,7 @@ def parent(args: argparse.Namespace) -> int:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(prog="python -m evaluation.evaluate benchmark", description=__doc__)
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--text-model-path", required=True)
     parser.add_argument("--output-dir", type=Path)
@@ -441,7 +441,3 @@ def main(argv=None) -> int:
         return parent(args)
     except ValueError as error:
         parser.error(str(error))
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

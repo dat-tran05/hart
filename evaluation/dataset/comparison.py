@@ -10,29 +10,37 @@ def load_reference(path):
     return path.parent, json.loads(path.read_text())
 
 
-def check_pair(records, args, previous):
-    rows = previous["rows"]
-    wanted = {r["id"]: int(r["seed"]) + args.seed_offset for r in records}
-    if len(rows) != len(wanted) or {r["id"]: r.get("seed") for r in rows} != wanted:
-        raise ValueError("--compare-to requires the same unique prompt IDs and generation seeds")
-    previous_prompts = {r["id"]: r["prompt"] for r in rows if "prompt" in r}
-    if previous_prompts and previous_prompts != {r["id"]: r["prompt"] for r in records}:
-        raise ValueError("--compare-to captions differ")
-    previous_config = previous.get("configuration", {})
-    old = previous["summary"]
-    policies = {
-        "text_encoder_freed": not args.keep_text_encoder,
-        "empty_cache_between_images": args.empty_cache_between_images,
-        "release_final_kv": args.release_final_kv,
-    }
-    scope = "synchronized_full_request" if args.keep_text_encoder else "preencoded_text_plus_synchronized_request"
-    differences = [key for key, value in policies.items() if old.get(key) != value]
-    if previous["report"].get("end_to_end_scope") != scope:
-        differences.append("end_to_end_scope")
-    for key in ("warmup", "profile", "batch_size"):
-        if key in previous_config and previous_config[key] != getattr(args, key):
-            differences.append(key)
-    return differences
+def check_rows(candidate, reference):
+    if not candidate or candidate.keys() != reference.keys():
+        raise ValueError("Paired comparison requires the same prompt IDs")
+    for key, row in candidate.items():
+        if row.get("seed") is None or row["seed"] != reference[key].get("seed"):
+            raise ValueError(f"Missing or different generation seed for {key}")
+        if "prompt" in row and "prompt" in reference[key] and row["prompt"] != reference[key]["prompt"]:
+            raise ValueError(f"Different caption for {key}")
+
+
+def indexed_rows(rows):
+    indexed = {r["id"]: r for r in rows}
+    if len(rows) != len(indexed):
+        raise ValueError("Duplicate prompt ID in result rows")
+    return indexed
+
+
+def measurement_settings(data):
+    config = data.get("configuration", {})
+    keys = ("warmup", "profile", "batch_size", "device", "macos", "torch_version")
+    settings = {k: config[k] for k in keys if k in config}
+    for k in ("text_encoder_freed", "empty_cache_between_images", "release_final_kv"):
+        if k in data["summary"]:
+            settings[k] = data["summary"][k]
+    if "end_to_end_scope" in data["report"]:
+        settings["end_to_end_scope"] = data["report"]["end_to_end_scope"]
+    return settings
+
+
+def measurement_differences(a, b):
+    return sorted(k for k in a.keys() & b.keys() if a[k] != b[k])
 
 
 def compare(directory, data, reference_directory, previous, differences):
