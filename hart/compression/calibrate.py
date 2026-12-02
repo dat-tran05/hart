@@ -18,7 +18,7 @@ from time import perf_counter
 
 import torch
 
-from evaluation.compression_eval import encode, generate_from_context
+from evaluation.dataset.inference import encode, generate_from_context
 from evaluation.runner import load_models, resolve_device
 
 from .calibration import ActivationCollector

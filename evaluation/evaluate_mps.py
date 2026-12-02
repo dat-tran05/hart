@@ -393,7 +393,7 @@ def parent(args: argparse.Namespace) -> int:
     return int(failed > 0)
 
 
-def main() -> int:
+def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--text-model-path", required=True)
@@ -420,7 +420,7 @@ def main() -> int:
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--precision", choices=("float16", "float32"), help=argparse.SUPPRESS)
     parser.add_argument("--use-ema", action=argparse.BooleanOptionalAction, default=True, help=argparse.SUPPRESS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not (args.base or args.optimized):
         parser.error("Select --base, --optimized, or both.")
     if args.batch_size < 1:

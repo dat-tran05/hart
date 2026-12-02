@@ -11,7 +11,7 @@ git clone https://github.com/dat-tran05/hart.git
 cd hart
 ```
 
-While PR #2 is open, run `git switch dat/optimized-inference` in that checkout. After it merges, use `main`. Create the environment once:
+Create the environment once from the repository root:
 
 ```bash
 uv venv --python 3.11.12 .venv
@@ -45,18 +45,13 @@ PYTHON
   --revision 6e5b5399a390528a3b2c9f5109fb795553d3db71 --local-dir checkpoints/Qwen2-VL-1.5B-Instruct
 ```
 
-**4. Verify both models on one prompt.** Each model gets one warmup and one timed request using the first prompt from the checked-in manifest. Use a fresh output directory each time.
+**4. Run one prompt.** This uses one warmup and one timed image. Read the timing and sampled Metal memory in `evaluation-results/mac-smoke/results.json`.
 
 ```bash
-bash evaluation/run_mjhq_performance_evaluation.sh \
-  --base --optimized --batch-size 1 \
-  --model-path checkpoints/hart-0.7b-1024px/llm \
-  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
-  --prompts evaluation/prompts/mjhq-dev20.jsonl \
-  --warmup 1 --trials 1 --output-dir evaluation-results/mac-smoke
+.venv/bin/python -m evaluation.evaluate --base --limit 1 --output-dir evaluation-results/mac-smoke
 ```
 
-Look for two `success` rows in `evaluation-results/mac-smoke/matrix/summary.csv`. For the 20-prompt comparison, use `--trials 20` and a new output directory. Share the chip, macOS version and `matrix/metadata.json` with your results. To collect quality scores as well, download the CLIP checkpoint below and follow [All five metrics](#all-five-metrics-on-the-same-mjhq-prompts) for the matching MJHQ reference images.
+For CLIP scoring, download the local model once.
 
 ```bash
 .venv/bin/hf download openai/clip-vit-base-patch32 \
@@ -64,7 +59,48 @@ Look for two `success` rows in `evaluation-results/mac-smoke/matrix/summary.csv`
   --revision 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268 --local-dir checkpoints/clip-vit-base-patch32
 ```
 
-## Optimized MPS inference
+## Run an experiment
+
+Use `python -m evaluation.evaluate` for one named configuration per output directory. By default it generates each of the 20 checked-in MJHQ prompts once at batch 1, FP16, non-EMA and CFG 4.5. Use `--prompts PATH` to supply another manifest or `--dataset-dir DIR --per-category N` to build a balanced one from MJHQ metadata.
+
+| What changes | Flags |
+| --- | --- |
+| Compression and pruning | `--hart-recipe 'w=4,g=64,awq_clip=1'`, `--text-quant`, `--calibration`, `--text-calibration`. HART's recipe also accepts `ffn`, `sparse`, `gptq` and per-layer schedules. |
+| Generation | `--cfg`, `--cfg-truncate-last`, `--cfg-truncate-head`, `--skip-blocks`, `--skip-from-pn`, `--diffusion-steps` |
+| Runtime | `--optimized` enables the full runtime. Individual switches include `--fused-rope`, `--fused-rmsnorm`, `--late-attention`, `--cache-conditioning`, `--optimize-diffusion`, `--optimize-vae` and `--optimize-generation`. |
+| Memory | `--stream-text-weights`, `--generation-only-load`, `--compact-kv`, `--park-kv`, `--release-final-kv`, `--keep-text-encoder`, `--empty-cache-between-images` |
+| Measurement | `--warmup`, `--profile`, `--clip`, `--fid --reference-dir PATH`, `--compare-to PATH`, `--output-dir PATH` |
+
+Explicit switches override preset and runtime defaults in either argument order. For example, `--preset fast-small --optimized --no-park-kv` disables cache parking for an ablation. The `fast-small` preset already includes both fusions, four diffusion steps, late guidance truncation, four skipped blocks and simulated W4 weights for HART and Qwen. Packed sizes are estimates. Use the measured live and driver peaks for GPU memory.
+
+```bash
+# Prepare HART calibration once, or supply an existing file with --calibration.
+.venv/bin/python -m hart.compression.calibrate --output checkpoints/calibration/calib20.pt
+
+# Save one fast-small reference run.
+.venv/bin/python -m evaluation.evaluate --preset fast-small \
+  --clip --fid --reference-dir samples/mjhq-dev20-reference --output-dir evaluation-results/fast-small
+
+# Generate only the candidate, then compare its saved pixels, metrics and timings.
+.venv/bin/python -m evaluation.evaluate --preset fast-small --optimized \
+  --clip --fid --reference-dir samples/mjhq-dev20-reference \
+  --compare-to evaluation-results/fast-small --output-dir evaluation-results/fast-small-optimized
+```
+
+Each directory contains the selected manifest, ID-named PNGs, resolved flags and per-image measurements in `results.json`, and a `summary.csv`. The default timer adds each prompt's text encoding time to its synchronized image request. Memory sampling covers generation after Qwen is freed. `--profile` adds synchronization within that same generation. Use the same profiling and memory settings for both timing runs. `--compare-to` reads existing outputs, checks IDs and seeds, and reports pixel matches and paired metrics in `comparison.json`. Earlier compression runs are accepted when you point to the directory containing their `results.json`.
+
+### Other evaluation commands
+
+| Command | Purpose |
+| --- | --- |
+| `evaluation.evaluate benchmark` | Repeated trials, multiple batch sizes across invocations, FP32/EMA studies, and base/optimized runtime matrices |
+| `evaluation.profile_mps` | Dedicated stage and fallback profiling |
+| `evaluation.compression_eval` | Compatibility CLI for existing multi-recipe commands and result layouts |
+| `run_compression_eval100.sh` | Sweep selected presets on the checked-in evaluation set |
+| `run_mjhq_performance_evaluation.sh` | Historical MJHQ benchmark command with category-balanced selection |
+
+## Optimized MPS benchmark
+
 
 Both the Bash runner and `python -m evaluation.evaluate_mps` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `matrix/metadata.json` under `metal_kernel_preflight`.
 

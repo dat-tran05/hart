@@ -9,11 +9,11 @@ Usage:
   bash evaluation/run_compression_eval100.sh --output-dir evaluation-results/compression-eval100-m3max
 
 Runs each configuration in its own process on the same prompts and seeds, then
-writes a paired comparison against dense (comparison.md / comparison.json).
+writes a paired comparison against the first selected configuration (comparison.md / comparison.json).
 Re-running with the same --output-dir skips configurations that already finished.
 Keeps the Mac awake while it runs; keep it on AC power.
 
-Configurations (dense always runs first, as the baseline):
+Configurations (select dense to generate a baseline):
   dense       FP16 HART + FP16 text encoder, no speed flags
   fast        dense weights + guidance truncation (last 3 scales, head),
               skip blocks 19,20,21,23 at scales >= 36, 4 diffusion-head steps,
@@ -72,25 +72,16 @@ mkdir -p "$OUT"
 LOG="$OUT/run.log"
 exec > >(tee -a "$LOG") 2>&1
 
-# The four configurations. Flags shared by every configuration come from compression_eval defaults
-# (release final KV, free the text encoder after encoding, clear the MPS cache between images).
-FAST_FLAGS=(--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36
-            --diffusion-steps 4 --mps-experiment fused-rope --fused-rmsnorm)
-config_args() {
-  case "$1" in
-    dense)      echo "--recipes dense" ;;
-    fast)       echo "--recipes dense ${FAST_FLAGS[*]}" ;;
-    fast-small) echo "--recipes w=4,g=64,awq_clip=1 ${FAST_FLAGS[*]} --text-quant w=4,g=128,awq=1,clip=1,emb=1" ;;
-    smallest)   echo "--recipes w=4,g=128,awq_clip=1 --cfg-truncate-last 3 --cfg-truncate-head --text-quant w=3,g=128,awq=1,clip=1,emb=1" ;;
-    *) echo "unknown configuration: $1" >&2; return 1 ;;
-  esac
-}
-
 IFS=, read -r -a WANTED <<< "$CONFIGS"
-for c in "${WANTED[@]}"; do config_args "$c" > /dev/null; done
-# dense first: it is the baseline for pixel and paired-CLIP comparisons.
-ORDER=(dense)
-for c in "${WANTED[@]}"; do [[ "$c" == dense ]] || ORDER+=("$c"); done
+ORDER=()
+for c in "${WANTED[@]}"; do
+  case "$c" in
+    dense) ORDER=(dense ${ORDER[@]+"${ORDER[@]}"}) ;;
+    fast|fast-small|smallest) ORDER+=("$c") ;;
+    *) echo "Unknown configuration: $c" >&2; exit 2 ;;
+  esac
+done
+[[ ${#ORDER[@]} -gt 0 ]] || { echo "Select at least one configuration" >&2; exit 2; }
 
 caffeinate -dimsu -w $$ &
 
@@ -139,6 +130,7 @@ if [[ -f "$CALIB" ]]; then
 fi
 
 result_dir() {  # the recipe directory that holds results.json for a configuration, if finished
+  if [[ -f "$OUT/$1/results.json" ]]; then echo "$OUT/$1"; return; fi
   local f
   f=$(find "$OUT/$1" -mindepth 2 -maxdepth 2 -name results.json 2>/dev/null | head -1)
   [[ -n "$f" ]] && dirname "$f"
@@ -149,16 +141,18 @@ for c in "${ORDER[@]}"; do
     echo "=== $c already finished, skipping"
     continue
   fi
-  echo "=== $(date '+%H:%M:%S') $c: $(config_args "$c")"
-  # shellcheck disable=SC2046  # config_args output is a flat list of flags without spaces in values
-  "$PY" -m evaluation.compression_eval --prompts "$PROMPTS" --limit "$LIMIT" \
-    --model-path "$MODEL" --text-model-path "$TEXT_MODEL" \
-    --output-dir "$OUT/$c" --baseline-dir "$OUT/dense/dense" \
-    ${CAL_ARGS[@]+"${CAL_ARGS[@]}"} --clip ${FID_ARGS[@]+"${FID_ARGS[@]}"} $(config_args "$c")
+  echo "=== $(date '+%H:%M:%S') $c"
+  BASE_ARGS=()
+  if [[ "${ORDER[0]}" == dense && "$c" != dense ]] && dense_dir=$(result_dir dense); then
+    BASE_ARGS=(--baseline-dir "$dense_dir")
+  fi
+  "$PY" -m evaluation.evaluate --preset "$c" --prompts "$PROMPTS" --limit "$LIMIT" \
+    --model-path "$MODEL" --text-model-path "$TEXT_MODEL" --output-dir "$OUT/$c" \
+    ${BASE_ARGS[@]+"${BASE_ARGS[@]}"} ${CAL_ARGS[@]+"${CAL_ARGS[@]}"} --clip ${FID_ARGS[@]+"${FID_ARGS[@]}"}
 done
 
 RUNS=()
 for c in "${ORDER[@]}"; do RUNS+=(--run "$c=$(result_dir "$c")"); done
 echo "=== $(date '+%H:%M:%S') paired comparison"
-"$PY" -m evaluation.compare_compression_runs --baseline dense "${RUNS[@]}" --output "$OUT/comparison"
+"$PY" -m evaluation.compare_compression_runs --baseline "${ORDER[0]}" "${RUNS[@]}" --output "$OUT/comparison"
 echo "=== done: $OUT/comparison.md"

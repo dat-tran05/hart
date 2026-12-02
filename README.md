@@ -10,7 +10,7 @@ Our goals are to:
 - Optimize inference latency and memory usage.
 - Evaluate image quality and runtime performance against a baseline.
 
-For Mac inference, follow the [Apple Silicon setup and first evaluation](evaluation/README.md#mac-setup). The original installation instructions below target NVIDIA CUDA.
+For Mac inference, follow the [Apple Silicon setup](evaluation/README.md#mac-setup). Run compression, runtime ablations and paired dataset evaluations with [python -m evaluation.evaluate](evaluation/README.md#run-an-experiment). The original installation instructions below target NVIDIA CUDA.
 
 The original HART paper, implementation, and pretrained models are
 credited to the authors listed below.
