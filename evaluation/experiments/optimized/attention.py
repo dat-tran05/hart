@@ -164,7 +164,7 @@ def _eligible(q, k, v, options):
         return False
     if (
         q.ndim != 4
-        or q.shape[:2] != (2, 24)
+        or q.shape[:2] not in ((1, 24), (2, 24))
         or q.size(-1) != 64
         or q.device.type != "mps"
         or not torch.is_inference_mode_enabled()
@@ -190,9 +190,9 @@ def _eligible(q, k, v, options):
 
 
 @cache
-def _params(length, past, strides):
+def _params(batch, length, past, strides):
     # PrefillAttnParams, pinned Attention.mm: 6 int32, 2 FP32, 12 int64.
-    packed = struct.pack("<6i2f12q", 2, 24, 64, length, past, 1, _SCALE, 1.0, *strides)
+    packed = struct.pack("<6i2f12q", batch, 24, 64, length, past, 1, _SCALE, 1.0, *strides)
     return struct.unpack("<16q", packed)
 
 
@@ -217,7 +217,7 @@ def _prefill(kernels, q, k, v):
         k,
         v,
         output,
-        _params(length, k.size(2), strides),
+        _params(b, length, k.size(2), strides),
         0,
         0,
         flag,
@@ -239,9 +239,13 @@ def _matches_native(kernels):
     q[1, :, :, 0] = 64
     k[1, :, :32, 0] = 64
     k[1, :, 32:, 0] = -64
-    actual, _ = _prefill(kernels, q, k, v)
-    expected = torch.nn.functional.scaled_dot_product_attention(q, k, v, scale=_SCALE)
-    return torch.equal(actual, expected)
+    for batch in (1, 2):
+        inputs = q[:batch], k[:batch], v[:batch]
+        actual, _ = _prefill(kernels, *inputs)
+        expected = torch.nn.functional.scaled_dot_product_attention(*inputs, scale=_SCALE)
+        if not torch.equal(actual, expected):
+            return False
+    return True
 
 
 def _dispatch(kernels, native, block, witness, flags, q, k, v, options):

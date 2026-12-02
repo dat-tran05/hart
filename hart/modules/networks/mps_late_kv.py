@@ -76,7 +76,7 @@ def try_append(mode, packed, cosines, sines, old_k, old_v):
         return None
     batch, length, projections, heads, width = packed.shape
     past = _PAST_LENGTH.get(length)
-    if (past is None or (batch, projections, heads, width) != (2, 3, 24, 64)
+    if (past is None or batch not in (1, 2) or (projections, heads, width) != (3, 24, 64)
             or old_k.shape != (batch, heads, past, width) or old_v.shape != old_k.shape):
         return None
     if (packed.device.type != "mps" or not torch.is_inference_mode_enabled()

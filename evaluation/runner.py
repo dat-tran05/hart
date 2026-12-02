@@ -45,7 +45,7 @@ def resolve_device(name: str) -> torch.device:
     return torch.device(name)
 
 
-def load_models(model_path: str, text_model_path: str, device: torch.device, dtype: torch.dtype, use_ema: bool, *, optimized: bool = False) -> tuple[Any, Any, Any]:
+def load_models(model_path: str, text_model_path: str, device: torch.device, dtype: torch.dtype, use_ema: bool, *, optimized: bool = False, defer_text_streaming: bool = False) -> tuple[Any, Any, Any]:
     model = HARTForT2I.from_pretrained(model_path)
     if use_ema:
         ema_path = os.path.join(model_path, "ema_model.bin")
@@ -65,7 +65,7 @@ def load_models(model_path: str, text_model_path: str, device: torch.device, dty
     model.eval()
     tokenizer = AutoTokenizer.from_pretrained(text_model_path)
     text_model = AutoModel.from_pretrained(text_model_path)
-    if optimized:
+    if optimized and not defer_text_streaming:
         from evaluation.experiments.optimized.generation_memory import prepare_text_model, stream_mlp_weights
 
         prepare_text_model(text_model, text_model_path)

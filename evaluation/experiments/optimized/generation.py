@@ -57,7 +57,6 @@ class GenerationBundle:
         self.calls = Counter()
         if (tuple(model.patch_nums) != (1, 2, 3, 4, 5, 7, 9, 12, 16, 21, 27, 36, 48, 64)
                 or model.pos_1LC is not None or model.first_l != 300 or model.training
-                or self.diffusion.num_timesteps != 8
                 or self.diffusion.model_mean_type != ModelMeanType.EPSILON
                 or self.diffusion.model_var_type != ModelVarType.LEARNED_RANGE):
             raise ValueError("Optimized inference requires the 1024px HART checkpoint")
@@ -81,9 +80,9 @@ class GenerationBundle:
         return sample_with_top_k_top_p_(logits_BlV, rng=rng, top_k=top_k, top_p=top_p, num_samples=num_samples)
 
     def _posterior(self, denoise, shape, noise, *, clip_denoised, model_kwargs, progress, temperature):
-        if not (tuple(shape) == tuple(noise.shape) and noise.ndim == 2 and shape[0] == 8192
+        if not (tuple(shape) == tuple(noise.shape) and noise.ndim == 2 and shape[0] in (4096, 8192)
                 and clip_denoised and not progress and noise.device.type == "mps"
-                and model_kwargs.get("cfg_scale", 1) != 1):
+                and tuple(model_kwargs["c"].shape[:1]) == (shape[0],)):
             return self._original_loop(denoise, shape, noise, clip_denoised=clip_denoised,
                                        model_kwargs=model_kwargs, progress=progress, temperature=temperature)
         gd = self.diffusion

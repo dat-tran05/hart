@@ -146,7 +146,8 @@ def install(model, variant="condition+shared_silu+timestep+ada_mod_half", *, tim
     def sample(z, temperature=1.0, cfg=1.5, sampler=None):
         if not _supported(loss, z, sampler):
             return original_sample(z, temperature=temperature, cfg=cfg, sampler=sampler)
-        token = current.set(_Sample(loss, z, time_cache, modes[variant]))
+        # Guidance truncation can slice z before the denoiser sees it.
+        token = current.set([])
         try:
             return original_sample(z, temperature=temperature, cfg=cfg, sampler=sampler)
         finally:
@@ -154,9 +155,13 @@ def install(model, variant="condition+shared_silu+timestep+ada_mod_half", *, tim
 
     def forward(x, t, c):
         state = current.get()
-        if state is None or c is not state.z:
+        if state is None:
             return original_forward(x, t, c)
-        return state.denoise(net, x, t)
+        if not state:
+            state.append(_Sample(loss, c, time_cache, modes[variant]))
+        if c is not state[0].z:
+            return original_forward(x, t, c)
+        return state[0].denoise(net, x, t)
 
     with ExitStack() as stack:
         stack.enter_context(_override(loss, "sample", sample))
@@ -279,7 +284,7 @@ def _supports_norm_fusion(x, norm, shift, scale, linear):
             or norm.eps != 1e-6 or norm.training or type(linear) is not torch.nn.Linear
             or not torch.is_inference_mode_enabled() or x.device.type != "mps"
             or not torch.is_autocast_enabled("mps") or torch.get_autocast_dtype("mps") != torch.float16
-            or x.dtype != torch.float16 or x.shape != (8192, 1024)
+            or x.dtype != torch.float16 or x.shape not in ((4096, 1024), (8192, 1024))
             or not x.is_contiguous() or x.storage_offset() != 0
             or linear.weight.dtype != torch.float16 or linear.weight.device != x.device
             or shift.shape != x.shape or scale.shape != x.shape

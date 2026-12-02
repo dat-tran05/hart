@@ -90,9 +90,27 @@ def prepare_text_model(model, checkpoint):
         raise ValueError("The mapped input embedding requires a local BF16 Qwen2 checkpoint")
     model.set_input_embeddings(CheckpointEmbedding(weight, embedding.padding_idx))
 
+    share_rotary_tables(model)
+
+
+def share_rotary_tables(model):
     # These generated tables are immutable at the caption lengths processed by this worker.
     first = model.layers[0].self_attn.rotary_emb
     for layer in model.layers[1:]:
         rotary = layer.self_attn.rotary_emb
         if _same_rotary_tables(first, rotary):
             layer.self_attn.rotary_emb = first
+
+
+def stream_compressed_text_model(model):
+    """Stage the actual post-calibration FP16 values on CPU for per-call transfers."""
+    embedding = model.get_input_embeddings()
+    mapped = CheckpointEmbedding(embedding.weight.detach().cpu(), embedding.padding_idx)
+    model.set_input_embeddings(mapped.to(embedding.weight).eval())
+    for layer in model.layers:
+        for name in ("gate_proj", "up_proj", "down_proj"):
+            projection = getattr(layer.mlp, name)
+            if type(projection) is not torch.nn.Linear or projection.bias is not None:
+                raise ValueError("Expected a bias-free Qwen2 MLP projection")
+            setattr(layer.mlp, name, CheckpointLinear(projection.weight.detach().cpu()).eval())
+    share_rotary_tables(model)

@@ -28,7 +28,7 @@ import gc
 import json
 import re
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from threading import Event, Thread
 from statistics import mean, median
@@ -98,12 +98,12 @@ def sampled_live_memory(model, interval: float = 0.005):
 
 
 @torch.inference_mode()
-def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: int):
+def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: int, text_encoder=encode_prompts):
     """Same text path as evaluation.runner.generate, timed with MPS synchronization."""
     with torch.autocast(device_type=device.type, enabled=dtype == torch.float16, dtype=torch.float16):
         synchronize(device)
         started = perf_counter()
-        _, mask, position_ids, context = encode_prompts(
+        _, mask, position_ids, context = text_encoder(
             [prompt], text_model, tokenizer, max_token_length, llm_system_prompt, True)
         context = context.to(dtype)
         synchronize(device)
@@ -163,6 +163,7 @@ def main() -> int:
     parser.add_argument("--mps-experiment", default="baseline",
                         help="opt-in Metal fusions from the Mac inference branch (sample_mps.configure_mps_model), "
                              "e.g. fused-rope; 'cache'/'both' are incompatible with the hooks here [baseline]")
+    parser.add_argument("--optimized", action="store_true", help="use the full batch-one optimized MPS runtime with this recipe")
     parser.add_argument("--fused-rmsnorm", action="store_true", help="Mac branch fused RMSNorm tail")
     parser.add_argument("--seed-offset", type=int, default=0,
                         help="add this to every manifest seed (to measure sampling noise) [0]")
@@ -173,6 +174,12 @@ def main() -> int:
     parser.add_argument("--clip-model", default="checkpoints/clip-vit-base-patch32")
     parser.add_argument("--reference-dir", type=Path, default=Path("samples/mjhq-reference"))
     args = parser.parse_args()
+
+    if args.optimized:
+        if args.mps_experiment not in ("baseline", "fused-rope"):
+            parser.error("--optimized provides its own MPS kernel configuration")
+        args.mps_experiment = "fused-rope"
+        args.fused_rmsnorm = True
 
     records = [json.loads(line) for line in args.prompts.read_text().splitlines() if line.strip()]
     if args.limit:
@@ -202,7 +209,9 @@ def main() -> int:
         quality_dir.mkdir(exist_ok=True)
         print(f"=== {spec} -> {out}", flush=True)
 
-        model, text_model, tokenizer = load_models(args.model_path, args.text_model_path, device, dtype, False)
+        model, text_model, tokenizer = load_models(
+            args.model_path, args.text_model_path, device, dtype, False, optimized=args.optimized,
+            defer_text_streaming=bool(args.text_quant))
         model.release_final_kv = args.release_final_kv
         if args.mps_experiment != "baseline" or args.fused_rmsnorm:
             from sample_mps import configure_mps_model
@@ -220,20 +229,38 @@ def main() -> int:
             torch.mps.empty_cache()
             print(f"text encoder: {text_report}", flush=True)
 
+        if args.diffusion_steps:
+            from hart.modules.diffusion import create_diffusion
+            model.diffloss.gen_diffusion = create_diffusion(timestep_respacing=str(args.diffusion_steps),
+                                                            noise_schedule="cosine")
+        inference = None
+        text_encoder = encode_prompts
+        request_context = nullcontext
+        if args.optimized:
+            from evaluation.experiments.optimized import OptimizedInference
+            from evaluation.experiments.optimized.generation_memory import stream_compressed_text_model
+
+            if args.text_quant:
+                stream_compressed_text_model(text_model)
+            skipped = ([int(i) for i in args.skip_blocks.split(",") if i.strip()]
+                       if args.skip_from_pn <= model.patch_nums[-1] else [])
+            inference = OptimizedInference((model, text_model, tokenizer), skipped_final_blocks=skipped)
+            text_encoder = inference.encode
+            request_context = inference.enabled
+
         encoded: dict[str, tuple] = {}
         if not args.keep_text_encoder:
             for record in [*warmup_records, *records]:
-                encoded[record["id"]] = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length)
+                encoded[record["id"]] = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length, text_encoder)
+            if inference is not None:
+                inference.release_text_encoder()
+                text_encoder = None
             del text_model
             text_model = None
             gc.collect()
             torch.mps.empty_cache()
 
         report = compress_model(model, recipe, calibration)
-        if args.diffusion_steps:
-            from hart.modules.diffusion import create_diffusion
-            model.diffloss.gen_diffusion = create_diffusion(timestep_respacing=str(args.diffusion_steps),
-                                                            noise_schedule="cosine")
         guidance = install_guidance_truncation(model, args.cfg_truncate_last, args.cfg_truncate_head)
         skipper = install_block_skip(model, args.skip_blocks, args.skip_from_pn)
         gc.collect()
@@ -241,10 +268,11 @@ def main() -> int:
 
         def run(record):
             if args.keep_text_encoder:
-                context, text_seconds = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length)
+                context, text_seconds = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length, text_encoder)
             else:
                 context, text_seconds = encoded[record["id"]]
-            image, generation_seconds = generate_from_context(model, context, int(record["seed"]) + args.seed_offset, device, dtype, args.cfg)
+            with request_context():
+                image, generation_seconds = generate_from_context(model, context, int(record["seed"]) + args.seed_offset, device, dtype, args.cfg)
             return image, {"text_encoding_seconds": text_seconds, "generation_seconds": generation_seconds}
 
         for record in warmup_records:
@@ -311,9 +339,12 @@ def main() -> int:
             "ffn_hidden_mean": mean(report["ffn_hidden"]),
             "driver_mib_after_run": (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20,
         }
+        if inference is not None:
+            report["optimized_runtime"] = inference.measurements()
+            summary["optimized"] = True
         guidance.remove()
         skipper.remove()
-        del model, text_model, tokenizer, encoded
+        del model, text_model, tokenizer, encoded, request_context, text_encoder, inference, guidance, skipper
         gc.collect()
         torch.mps.empty_cache()
         if args.clip or args.fid:
