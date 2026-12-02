@@ -11,6 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import torch
+
 from evaluation import profile_mps_matrix as matrix
 from hart.utils.profiling import profile_event, profiling_enabled
 
@@ -19,7 +21,9 @@ class PerformanceMatrixTest(unittest.TestCase):
     def test_matched_trials_and_reported_failures(self):
         calls = []
 
-        def load(*args):
+        def load(model_path, text_model_path, device, dtype, use_ema):
+            if dtype == torch.float32:
+                raise RuntimeError("MPS out of memory")
             norm = SimpleNamespace(use_fused_mps_tail=False)
             attention = SimpleNamespace(attn_l2_norm=False, head_dim=64, use_fused_rope=False)
             block = SimpleNamespace(attn=attention, ln_wo_grad=norm, ffn=SimpleNamespace())
@@ -30,8 +34,6 @@ class PerformanceMatrixTest(unittest.TestCase):
             block = model.blocks[0]
             fused = block.attn.use_fused_rope
             self.assertEqual(fused, block.ln_wo_grad.use_fused_mps_tail)
-            if fused and len(prompts) == 2:
-                raise RuntimeError("MPS out of memory")
             traced = profiling_enabled()
             calls.append((fused, len(prompts), seed, traced))
             with stage_timer("transformer/64"), profile_event("resize"):
@@ -49,8 +51,8 @@ class PerformanceMatrixTest(unittest.TestCase):
             prompts = root / "prompts.jsonl"
             prompts.write_text('{"id":"a","prompt":"cat","seed":3}\n{"id":"b","prompt":"owl","seed":5}\n')
             args = ["matrix", "--model-path", directory, "--text-model-path", directory,
-                    "--prompts", str(prompts), "--output-dir", directory, "--model-modes", "baseline,finalist",
-                    "--batch-sizes", "1,2", "--warmup", "1", "--trials", "2", "--prompt-schedule", "cycle", "--profile"]
+                    "--prompts", str(prompts), "--output-dir", directory, "--base", "--precisions", "float16,float32",
+                    "--batch-size", "1", "--warmup", "1", "--trials", "2", "--prompt-schedule", "cycle", "--profile"]
             with (patch.object(sys, "argv", args), patch.object(matrix.subprocess, "run", side_effect=run_worker),
                   patch.object(matrix, "resolve_device"), patch.object(matrix, "load_models", side_effect=load),
                   patch.object(matrix, "generate", side_effect=generate),
@@ -62,21 +64,19 @@ class PerformanceMatrixTest(unittest.TestCase):
                 summary = list(csv.DictReader(f))
             with (root / "trials.csv").open() as f:
                 trials = list(csv.DictReader(f))
-            self.assertEqual([s["status"] for s in summary], ["success"] * 3 + ["oom"])
-            self.assertEqual(summary[-1]["model_mode"], "finalist")
+            self.assertEqual([s["status"] for s in summary], ["success", "oom"])
+            self.assertEqual(summary[-1]["model_mode"], "baseline")
             self.assertEqual(summary[0]["sampled_peak_driver_bytes"], "30")
             self.assertEqual(summary[0]["driver_allocated_bytes"], "10")
-            self.assertEqual(len(trials), 6)
+            self.assertEqual(len(trials), 2)
             for row in trials:
                 self.assertEqual(row["generation_seconds"], "7.0")
                 self.assertEqual(row["profile"], "True")
                 self.assertEqual(row["fallback_count"], "1")
-            for fused in (False, True):
-                self.assertEqual([(seed, traced) for mode, batch, seed, traced in calls if mode == fused and batch == 1],
-                                 [(3, False), (3, True), (5, True)])
+            self.assertEqual(calls, [(False, 1, 3, False), (False, 1, 3, True), (False, 1, 5, True)])
             with (root / "stage_timings.csv").open() as f:
                 stages = list(csv.DictReader(f))
-            self.assertEqual([r["stage"] for r in stages], ["transformer/64"] * 6)
+            self.assertEqual([r["stage"] for r in stages], ["transformer/64"] * 2)
             self.assertFalse(profiling_enabled())
             metadata = json.loads((root / "metadata.json").read_text())
             self.assertEqual(metadata["schema_version"], 3)
@@ -85,7 +85,7 @@ class PerformanceMatrixTest(unittest.TestCase):
     def test_missing_ema_before_worker_launch(self):
         with tempfile.TemporaryDirectory() as directory:
             args = ["matrix", "--model-path", directory, "--text-model-path", directory,
-                    "--output-dir", directory, "--ema-modes", "ema"]
+                    "--output-dir", directory, "--base", "--ema-modes", "ema"]
             with (patch.object(sys, "argv", args), patch.object(matrix.subprocess, "run") as worker,
                   self.assertRaises(SystemExit) as error):
                 matrix.main()

@@ -1,8 +1,7 @@
-"""Create graph-ready MPS performance data across precision, EMA, and batch size.
+"""Create graph-ready MPS performance data for selected models at one batch size.
 
 The parent process starts each matrix cell in a fresh Python subprocess. This
-keeps PyTorch/MPS allocator state from one precision or batch size from
-misleading the memory measurements of the next one.
+isolates PyTorch/MPS allocator state between configurations.
 """
 
 from __future__ import annotations
@@ -32,24 +31,11 @@ from sample_mps import configure_mps_model
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 
 
-MODEL_MODES = {"baseline", "finalist", "optimized"}
-
-
 def csv_values(value: str, allowed: set[str], option: str) -> list[str]:
     values = [item.strip() for item in value.split(",") if item.strip()]
     invalid = set(values) - allowed
     if not values or invalid:
         raise ValueError(f"{option} must contain only {', '.join(sorted(allowed))}; got {value!r}")
-    return values
-
-
-def batch_values(value: str) -> list[int]:
-    try:
-        values = [int(item.strip()) for item in value.split(",") if item.strip()]
-    except ValueError as error:
-        raise ValueError(f"--batch-sizes must be comma-separated positive integers; got {value!r}") from error
-    if not values or any(item < 1 for item in values):
-        raise ValueError("--batch-sizes must contain one or more positive integers")
     return values
 
 
@@ -73,7 +59,7 @@ def worker(args: argparse.Namespace) -> int:
     dtype = torch.float16 if args.precision == "float16" else torch.float32
     result: dict[str, Any] = {
         "configuration": {
-            "model_mode": args.model_mode,
+            "model_mode": "optimized" if args.optimized else "baseline",
             "precision": args.precision,
             "use_ema": args.use_ema,
             "batch_size": args.batch_size,
@@ -92,7 +78,7 @@ def worker(args: argparse.Namespace) -> int:
         "error": "",
     }
     try:
-        optimized = args.model_mode == "optimized"
+        optimized = args.optimized
         if optimized and (args.batch_size != 1 or args.precision != "float16" or args.use_ema):
             raise ValueError("optimized inference requires batch 1, FP16 and non-EMA weights")
         if optimized and not hasattr(torch.mps, "compile_shader"):
@@ -102,11 +88,10 @@ def worker(args: argparse.Namespace) -> int:
         if args.image_dir:
             args.image_dir.mkdir()
             pending = {str(record["id"]): i for i, record in enumerate(records)}
-        fused = args.model_mode in {"finalist", "optimized"}
         loader = partial(load_models, optimized=True) if optimized else load_models
         models = loader(args.model_path, args.text_model_path, device, dtype, args.use_ema)
-        configure_mps_model(models[0], dtype, "fused-rope" if fused else "baseline",
-                            fused_rmsnorm=fused, release_final_kv=optimized)
+        configure_mps_model(models[0], dtype, "fused-rope" if optimized else "baseline",
+                            fused_rmsnorm=optimized, release_final_kv=optimized)
         result["configuration"]["release_final_kv"] = optimized
         result["memory_after_load"] = mps_memory()
 
@@ -176,12 +161,13 @@ def worker(args: argparse.Namespace) -> int:
     return 0
 
 
-def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, batch_size: int, output: Path, prompts: Path) -> list[str]:
+def configuration_args(args: argparse.Namespace, model_mode: str, precision: str, use_ema: bool, output: Path, prompts: Path) -> list[str]:
     return [
         sys.executable, "-m", "evaluation.profile_mps_matrix", "--worker",
         "--worker-output", str(output), "--model-path", args.model_path,
         "--text-model-path", args.text_model_path, "--prompts", str(prompts),
-        "--model-mode", model_mode, "--precision", precision, "--batch-size", str(batch_size),
+        "--optimized" if model_mode == "optimized" else "--base",
+        "--precision", precision, "--batch-size", str(args.batch_size),
         "--warmup", str(args.warmup), "--trials", str(args.trials),
         "--seed", str(args.seed), "--cfg", str(args.cfg),
         "--max-token-length", str(args.max_token_length),
@@ -201,15 +187,15 @@ def write_csv(path: Path, rows: list[dict[str, Any]], fields: list[str]) -> None
 def parent(args: argparse.Namespace) -> int:
     precisions = csv_values(args.precisions, {"float16", "float32"}, "--precisions")
     ema_modes = csv_values(args.ema_modes, {"ema", "no-ema"}, "--ema-modes")
-    modes = csv_values(args.model_modes if args.model_modes is not None else "baseline", MODEL_MODES, "--model-modes")
-    default_batches = "1" if "optimized" in modes else "1,2,4,8"
-    batches = batch_values(default_batches if args.batch_sizes is None else args.batch_sizes)
-    if "optimized" in modes and (batches != [1] or precisions != ["float16"] or ema_modes != ["no-ema"]):
-        raise ValueError("optimized inference requires --batch-sizes 1 --precisions float16 --ema-modes no-ema")
+    modes = []
+    if args.base:
+        modes.append("baseline")
+    if args.optimized:
+        modes.append("optimized")
+        if args.batch_size != 1 or precisions != ["float16"] or ema_modes != ["no-ema"]:
+            raise ValueError("optimized inference requires --batch-size 1 --precisions float16 --ema-modes no-ema")
     if "ema" in ema_modes and not (Path(args.model_path) / "ema_model.bin").is_file():
         raise ValueError("EMA requested but ema_model.bin is missing; select --ema-modes no-ema or supply the EMA checkpoint")
-    if "finalist" in modes and "float32" in precisions:
-        raise ValueError("the finalist requires FP16; run the FP32 baseline separately")
 
     output_dir = args.output_dir
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -219,7 +205,7 @@ def parent(args: argparse.Namespace) -> int:
         # Every cell must time and score the same IDs. A cyclic schedule can
         # visit at most trials * batch_size records; a fixed one only one batch.
         records = read_jsonl(prompt_path)
-        limit = min(batches) * (args.trials if args.prompt_schedule == "cycle" else 1)
+        limit = args.batch_size * (args.trials if args.prompt_schedule == "cycle" else 1)
         cohort = records[:limit]
         if len({str(row["id"]) for row in cohort}) != len(cohort):
             raise ValueError("quality scoring requires unique prompt IDs in the selected manifest")
@@ -237,12 +223,13 @@ def parent(args: argparse.Namespace) -> int:
         print(f"Timing and scoring {len(cohort)} unique prompts per configuration.", flush=True)
     temporary_dir = Path(tempfile.mkdtemp(prefix="hart-mps-matrix-", dir=output_dir))
     cells: list[dict[str, Any]] = []
-    for i, (precision, ema_mode, batch_size, mode) in enumerate(product(precisions, ema_modes, batches, modes)):
+    batch_size = args.batch_size
+    for i, (precision, ema_mode, mode) in enumerate(product(precisions, ema_modes, modes)):
         use_ema = ema_mode == "ema"
         config = dict(precision=precision, use_ema=use_ema, batch_size=batch_size, model_mode=mode)
         cell_path = temporary_dir / f"cell-{i}.json"
         print(f"Running {mode}, {precision}, {ema_mode}, batch {batch_size}...", flush=True)
-        command = configuration_args(args, mode, precision, use_ema, batch_size, cell_path, prompt_path)
+        command = configuration_args(args, mode, precision, use_ema, cell_path, prompt_path)
         if quality:
             image_dir = quality_dir / f"{i:02d}-{mode}-{precision}-{ema_mode}-b{batch_size}"
             command.extend(["--image-dir", str(image_dir)])
@@ -366,7 +353,7 @@ def parent(args: argparse.Namespace) -> int:
     (output_dir / "metadata.json").write_text(json.dumps({
         "schema_version": 3,
         "matrix": {
-            "model_modes": modes, "precisions": precisions, "ema_modes": ema_modes, "batch_sizes": batches,
+            "model_modes": modes, "precisions": precisions, "ema_modes": ema_modes, "batch_sizes": [batch_size],
             "warmup": args.warmup, "trials": args.trials, "seed": args.seed,
             "cfg": args.cfg, "max_token_length": args.max_token_length,
             "model_path": args.model_path, "text_model_path": args.text_model_path,
@@ -398,14 +385,11 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--prompts", type=Path, default=Path("evaluation/prompts/smoke.jsonl"))
     parser.add_argument("--prompt-schedule", choices=("fixed", "cycle"), default="fixed", help="fixed reuses the first batch; cycle rotates through the manifest per trial")
-    selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--optimized", dest="model_modes", action="store_const", const="optimized",
-                           help="Run only the optimized batch-one FP16 MPS configuration")
-    selection.add_argument("--model-modes", help="Comma-separated: baseline,finalist,optimized")
-    parser.add_argument("--model-mode", choices=sorted(MODEL_MODES), default="baseline", help=argparse.SUPPRESS)
+    parser.add_argument("--base", action="store_true", help="Evaluate original HART; can be combined with --optimized")
+    parser.add_argument("--optimized", action="store_true", help="Evaluate optimized HART at batch 1, FP16, non-EMA")
     parser.add_argument("--precisions", default="float16", help="Comma-separated: float16,float32")
     parser.add_argument("--ema-modes", default="no-ema", help="Comma-separated: no-ema,ema")
-    parser.add_argument("--batch-sizes", help="Batch sizes (default: 1 with optimized, otherwise 1,2,4,8)")
+    parser.add_argument("--batch-size", type=int, default=1, help="Positive batch size shared by the selected models (default: 1)")
     parser.add_argument("--warmup", type=int, default=2)
     parser.add_argument("--trials", type=int, default=10)
     parser.add_argument("--seed", type=int, default=1)
@@ -421,15 +405,20 @@ def main() -> int:
     parser.add_argument("--worker-output", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--precision", choices=("float16", "float32"), help=argparse.SUPPRESS)
     parser.add_argument("--use-ema", action=argparse.BooleanOptionalAction, default=True, help=argparse.SUPPRESS)
-    parser.add_argument("--batch-size", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not (args.base or args.optimized):
+        parser.error("Select --base, --optimized, or both.")
+    if args.batch_size < 1:
+        parser.error("--batch-size must be a positive integer")
     if args.warmup < 0 or args.trials < 1:
         parser.error("--warmup must be non-negative and --trials must be positive")
     if os.environ.get("PYTORCH_ENABLE_MPS_FALLBACK", "").lower() not in {"", "0", "false"}:
         parser.error("unset PYTORCH_ENABLE_MPS_FALLBACK before benchmarking; silent CPU fallback invalidates MPS results")
     if args.worker:
-        if not args.worker_output or not args.precision or not args.batch_size:
-            parser.error("worker mode requires --worker-output, --precision, and --batch-size")
+        if args.base and args.optimized:
+            parser.error("a worker runs exactly one model")
+        if not args.worker_output or not args.precision:
+            parser.error("worker mode requires --worker-output and --precision")
         return worker(args)
     if not args.output_dir:
         parser.error("--output-dir is required")

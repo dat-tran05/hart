@@ -40,7 +40,7 @@ class QualityMatrixTest(unittest.TestCase):
 
             calls = []
 
-            def generate(model, text_model, tokenizer, prompts, seed, *args, stage_timer):
+            def generate(model, text_model, tokenizer, prompts, seed, *args, stage_timer, text_encoder=None):
                 calls.append(profiling_enabled())
                 mode = 64 if model.blocks[0].attn.use_fused_rope else 32
                 values = [255 if profiling_enabled() else mode + ord(p[0]) for p in prompts]
@@ -54,19 +54,22 @@ class QualityMatrixTest(unittest.TestCase):
                 for i, row in enumerate(cohort):
                     with Image.open(images / f"{i:05d}.png") as im:
                         self.assertEqual(im.getpixel((0, 0))[0],
-                                         255 if profile else (64 if "finalist" in images.name else 32) + ord(row["id"][0]))
+                                         255 if profile else (64 if "optimized" in images.name else 32) + ord(row["id"][0]))
                 return dict(quality_sample_count=2, mean_clip_cosine=.3, generation_fid=17)
 
             block = SimpleNamespace(attn=SimpleNamespace(head_dim=64, attn_l2_norm=False),
                                     ffn=SimpleNamespace(), ln_wo_grad=SimpleNamespace(use_fused_mps_tail=False))
             models = (SimpleNamespace(blocks=[block], vae_quant_proxy=[SimpleNamespace()]), None, None)
             args = ["matrix", "--model-path", directory, "--text-model-path", directory, "--output-dir", directory,
-                    "--prompts", str(manifest), "--prompt-schedule", "cycle", "--batch-sizes", "1,2",
-                    "--model-modes", "baseline,finalist", "--trials", "2", "--clip", "--fid",
+                    "--prompts", str(manifest), "--prompt-schedule", "cycle", "--batch-size", "1",
+                    "--base", "--optimized", "--trials", "2", "--clip", "--fid",
                     "--reference-dir", str(references)]
             if profile:
                 args.append("--profile")
-            with (patch.object(sys, "argv", args), patch.object(matrix.subprocess, "run", side_effect=worker),
+            inference = SimpleNamespace(enabled=nullcontext, encode=object(), measurements=dict)
+            with (patch("evaluation.experiments.optimized.OptimizedInference", return_value=inference),
+                  patch.object(torch.mps, "compile_shader", create=True), patch.object(sys, "argv", args),
+                  patch.object(matrix.subprocess, "run", side_effect=worker),
                   patch.object(matrix, "load_models", return_value=models), patch.object(matrix, "resolve_device"),
                   patch.object(matrix, "mps_memory", return_value={}), patch.object(matrix, "generate", side_effect=generate),
                   patch.object(matrix, "sampled_driver_memory", side_effect=lambda model: nullcontext({"decoder": 100})),
@@ -74,9 +77,10 @@ class QualityMatrixTest(unittest.TestCase):
                 self.assertEqual(matrix.main(), 0)
             with (root / "summary.csv").open() as f:
                 results = list(csv.DictReader(f))
-            self.assertEqual(len(results), 4)
-            # Four configurations, each with two warmups and two timed batches. The memory sampler is mocked.
-            self.assertEqual(calls, [False, False, profile, profile] * 4)
+            self.assertEqual([(row["model_mode"], row["batch_size"]) for row in results],
+                             [("baseline", "1"), ("optimized", "1")])
+            # Both configurations use two warmups and two timed batches. The memory sampler is mocked.
+            self.assertEqual(calls, [False, False, profile, profile] * 2)
             for row in results:
                 self.assertEqual(row["median_fallback_seconds"], "0.0" if profile else "")
                 self.assertEqual((row["status"], row["quality_sample_count"], row["mean_clip_cosine"],

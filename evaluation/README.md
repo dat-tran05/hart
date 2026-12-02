@@ -6,7 +6,7 @@ Run these commands from the repository root on an Apple Silicon Mac.
 
 ## Optimized MPS inference
 
-Pass `--optimized` to `evaluation/run_mjhq_performance_evaluation.sh` to run only the optimized batch-one FP16 configuration with non-EMA weights. Use `--model-modes baseline,optimized` for a comparison on the same prompts and seeds. Both selectors also work with `python -m evaluation.profile_mps_matrix`. [Example command and measured results](../docs/results/optimized/README.md)
+Both the Bash runner and `python -m evaluation.profile_mps_matrix` require a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. [Example command and measured results](../docs/results/optimized/README.md)
 
 ## One-command pre-optimization suite
 
@@ -132,7 +132,7 @@ images and report the sample count alongside the score.
 
 ## Graph-ready performance matrix
 
-`profile_mps_matrix.py` runs each precision/EMA/batch-size cell in a fresh Python
+`profile_mps_matrix.py` runs each selected model, precision and EMA configuration at the requested batch size in a fresh Python
 process, records out-of-memory cells without stopping the matrix, and writes:
 
 - `trials.csv`: one row per timed batch, with optional fallback diagnostics;
@@ -140,7 +140,7 @@ process, records out-of-memory cells without stopping the matrix, and writes:
 - `fallback_events.csv`: one row per MPS-to-CPU interpolation fallback;
 - `metadata.json`: the complete raw results and matrix configuration.
 
-Compare the baseline and finalist at FP16 on this Mac:
+Compare the baseline and optimized model at FP16 on this Mac:
 
 ```bash
 python3 -m evaluation.profile_mps_matrix \
@@ -148,7 +148,7 @@ python3 -m evaluation.profile_mps_matrix \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float16 \
   --ema-modes no-ema \
-  --model-modes baseline,finalist --batch-sizes 1,2 \
+  --base --optimized --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp16-matrix
 ```
@@ -161,7 +161,7 @@ python3 -m evaluation.profile_mps_matrix \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --precisions float32 \
   --ema-modes no-ema \
-  --batch-sizes 1 \
+  --base --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mps-fp32-batch1
 ```
@@ -215,7 +215,7 @@ python3 -m evaluation.profile_mps_matrix \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
   --prompts evaluation/prompts/mjhq-per-category-10.jsonl \
   --prompt-schedule cycle \
-  --precisions float16 --ema-modes no-ema --batch-sizes 1,2 \
+  --base --precisions float16 --ema-modes no-ema --batch-size 1 \
   --warmup 2 --trials 10 \
   --output-dir evaluation-results/mjhq-performance-matrix
 ```
@@ -226,7 +226,7 @@ and reference JPEGs are useful for a separate full-dataset evaluation.
 
 ### One-command Bash runner
 
-The wrapper defaults to FP16, the stored checkpoint weights, baseline and finalist, and batch sizes 1 and 2. It downloads the MJHQ metadata and builds a 100-prompt manifest. The finalist enables fused rotary and the fused RMSNorm tail. Both modes use the original CPU resize and decoder. From the checkout on this Mac:
+The wrapper uses FP16 and defaults to the stored non-EMA weights. This example builds a 100-prompt manifest from MJHQ metadata and evaluates the baseline at batch 2.
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \
@@ -234,10 +234,10 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
   --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
   --dataset-dir samples/mjhq-metadata \
   --output-dir evaluation-results/mjhq-performance \
-  --per-category 10 --batch-sizes 1,2 --trials 10
+  --base --per-category 10 --batch-size 2 --trials 10
 ```
 
-Select `--model-modes baseline` for a baseline-only run. Use `--ema-modes no-ema,ema` only with an `ema_model.bin` in the HART model directory. Larger batches are opt-in. With ten trials, batch 1 times ten distinct prompts and batch 2 times twenty. Each mode uses the same IDs and generation seeds at a given batch size.
+With this manifest, ten trials time ten distinct prompts at batch 1 or twenty at batch 2. Larger batches are available with `--base` alone. To compare stored and EMA weights on the baseline, supply `--ema-modes no-ema,ema` and an `ema_model.bin` in the HART model directory.
 
 Each configuration starts in a fresh process. After warmup, each trial generates its batch once. The runner samples Metal driver allocation every 10 ms and at the decoder boundary during that generation. The summary's `sampled_peak_driver_bytes` is the largest sampled value across all timed trials. The other allocation columns are post-generation snapshots.
 
@@ -254,7 +254,7 @@ matrix/fallback_events.csv      # detailed MPS fallback timing
 
 ### All five metrics on the same MJHQ prompts
 
-From the HART checkout, this command compares baseline and fused rotary + RMSNorm on the fixed 20 development prompts and uses the local matching reference JPEGs:
+From the HART checkout, this command compares the baseline and the full optimized configuration on the fixed 20 development prompts and uses the local matching reference JPEGs:
 
 ```bash
 bash evaluation/run_mjhq_performance_evaluation.sh \
@@ -263,13 +263,13 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
   --prompts evaluation/prompts/mjhq-dev20.jsonl \
   --reference-dir samples/mjhq-dev20-reference \
   --output-dir evaluation-results/mjhq-dev20-all-metrics \
-  --model-modes baseline,finalist --batch-sizes 1 --trials 20 --clip --fid
+  --base --optimized --batch-size 1 --trials 20 --clip --fid
 ```
 
 Use a fresh output directory for each run. Read one row per configuration in `matrix/summary.csv`. The five columns are `median_end_to_end_seconds`, `median_throughput_images_per_second`, `sampled_peak_driver_bytes`, `mean_clip_cosine`, and `generation_fid`. With batch size 1, 20 prompts and two models, the run makes 40 measured generations. Default warmup adds two per model (44 total); `--warmup 0` gives exactly 40, including first-use costs. Report FID with `quality_sample_count` (here, **FID-20**). Small sets are useful for development; use more images for distribution-level quality claims.
 
-- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × smallest batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
-- **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Baseline and finalist use identical batch ordering and seeds at a given batch size. HART uses one seed per batch, so changing batch size can change the image for a given ID.
+- **Prompt coverage.** You can supply an existing manifest with `--prompts` or build one with `--dataset-dir` and `--per-category`. When scoring, the wrapper selects the first **min(manifest length, trials × batch size)** records so every configuration times and scores the same IDs. Larger batches or repeated trials may revisit records. `matrix/quality/prompts.jsonl` records the selection in PNG index order.
+- **Saved outputs.** Each configuration saves its own first timed image per ID after the timer ends, using HART's RGB-to-uint8 convention. Warmup images are excluded. Both selected models use identical batch ordering and seeds. HART uses one seed per batch, so changing batch size can change the image for a given ID.
 - **CLIP only.** Use `--clip`. It needs no reference JPEGs and defaults to `checkpoints/clip-vit-base-patch32`. Use `--clip-model` to override the checkpoint. Per-image raw cosines are in `matrix/metadata.json`.
 - **FID only.** Use `--fid --reference-dir PATH`. The CPU scorer uses Clean-FID (tested with `clean-fid==0.1.35`) in clean mode with Inception v3. Install it in the evaluation environment if needed. The reference root may contain a larger extracted MJHQ collection, with category subdirectories. It must contain exactly one JPEG or PNG named for each selected MJHQ ID. Extra IDs are ignored. Missing or ambiguous matches and sets smaller than two are rejected before generation.
 

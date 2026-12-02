@@ -30,7 +30,7 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
   --output-dir evaluation-results/optimized-dev20
 ```
 
-This runs one warmup followed by one measured generation for each of the 20 fixed prompts. For a fresh comparison, replace `--optimized` with `--model-modes baseline,optimized` and use a fresh output directory. Either selection defaults to batch one. The optimized mode also accepts other evaluation manifests and balanced subsets selected with `--dataset-dir`. Add `--profile` to collect stage timings during those generations.
+This runs one warmup followed by one measured generation for each of the 20 fixed prompts. For a fresh comparison, add `--base` to the command and choose a fresh output directory. Both models use the same batch size, which defaults to one. The optimized mode also accepts other evaluation manifests and balanced subsets selected with `--dataset-dir`. Add `--profile` to collect stage timings during those generations.
 
 The scored run measured mean image–caption CLIP cosine of **0.328264** and generation FID-20 of **248.622067** against the 20 matching MJHQ references. Its per-ID hashes matched the eager archive. The measurements here come from the verified combined configuration before it was packaged under the `optimized` name. [Scores, image hashes and execution counters](quality.json)
 
