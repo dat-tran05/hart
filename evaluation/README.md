@@ -108,29 +108,26 @@ This writes `runtime-comparison.md` and `runtime-comparison.json` using saved da
 | --- | --- |
 | `evaluation.evaluate compare` | Compare saved dataset runs by ID and seed, with optional CLIP and FID scores |
 | `evaluation.evaluate benchmark` | Repeated trials, multiple batch sizes across invocations, FP32/EMA studies, and base/optimized runtime matrices |
-| `evaluation.profile_mps` | Dedicated stage and fallback profiling |
+| `evaluation.profile_mps` | Stage and fallback profiling for one configuration |
+| `evaluation.profile_mps diagnostics` | Baseline reproducibility, profiling, and FP16/FP32 image comparison on a Mac |
 
 ## Optimized MPS benchmark
 
 `python -m evaluation.evaluate benchmark` requires a model selection. Use `--base` for original HART, `--optimized` for optimized HART, or `--base --optimized` to compare them on the same prompts and seeds. One positive integer `--batch-size` applies to every selected model and defaults to 1. Optimized inference currently supports batch 1, FP16 and non-EMA weights. Each optimized run records Metal kernel availability and fallback reasons in `metadata.json` under `metal_kernel_preflight`.
 
-## One-command pre-optimization suite
+## MPS baseline diagnostics
 
-To collect the complete pre-optimization MPS baseline, use the Bash runner. It
-records hardware/software metadata and Git state, runs FP16/no-EMA, FP16/EMA,
-and FP32/EMA smoke/profile configurations, validates each smoke manifest, and
-creates a concise `summary.md`.
+Run this once to characterize a Mac across FP16 with the original weights, FP16 with EMA weights, and FP32 with EMA weights. The HART checkpoint must include `ema_model.bin` for the two EMA configurations.
 
 ```bash
-bash evaluation/run_mps_evaluation_suite.sh \
+python -m evaluation.profile_mps diagnostics \
   --model-path /path/to/hart-0.7b-1024px/llm \
   --text-model-path /path/to/Qwen2-VL-1.5B-Instruct
 ```
 
-It creates a timestamped directory under `evaluation-results/`, which is ignored
-by Git. It deliberately unsets `PYTORCH_ENABLE_MPS_FALLBACK` so unsupported
-operations are not silently evaluated on CPU. Use `--help` to adjust warm-up,
-trial count, output location, or Python executable.
+For each configuration, diagnostics generates five smoke prompts twice to check seeded reproducibility, then profiles the first prompt. The defaults are two warmups and ten paired trials per configuration, for 96 generations overall. Use `--warmup` and `--trials` to adjust the profiling work. All workers use the invoking Python environment with automatic MPS-to-CPU fallback disabled.
+
+Open `summary.md` in the printed results directory for timing and final driver allocation. The directory also contains hardware, package and Git metadata, smoke images and manifests, per-configuration profiles, and the FP16/FP32 EMA image comparison. Use `--output-root` to change the default parent directory, `evaluation-results/`.
 
 ## 1. Smoke correctness
 

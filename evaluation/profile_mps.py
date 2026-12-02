@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import defaultdict
 from contextlib import nullcontext
 from pathlib import Path
@@ -22,7 +23,16 @@ def summary(values: list[float]) -> dict[str, float]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser()
+    if sys.argv[1:2] == ["diagnostics"]:
+        from evaluation._mps_diagnostics import main as diagnostics
+        diagnostics(sys.argv[2:])
+        return
+
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="For baseline diagnostics across three configurations, run "
+               "python -m evaluation.profile_mps diagnostics --help.",
+    )
     parser.add_argument("--model-path", required=True)
     parser.add_argument("--text-model-path", required=True)
     parser.add_argument("--output", type=Path, required=True)
