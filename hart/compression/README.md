@@ -72,6 +72,17 @@ the others change the sampling or the text encoder and are marked as such.
 | Mac inference branch's Metal fusions, `--mps-experiment fused-rope --fused-rmsnorm` (exact output per that branch's log) | `baseline` | `--mps-experiment baseline` |
 | CLIP / FID scoring | off | (omit `--clip` / `--fid`) |
 
+## Memory
+
+`compression_eval` records two peaks for every image, in `rows[].peak_live_gib` / `peak_driver_gib` and the summary's `max_peak_live_gib` / `max_peak_driver_gib`:
+
+* **live**: bytes held by live tensors (`torch.mps.current_allocated_memory()`), read every 5 ms and after every transformer block and VAE decoder block. This is the MPS counterpart of Lab 1's `torch.cuda.max_memory_allocated()`; it can miss a spike inside one block, so it is a lower bound.
+* **driver**: `torch.mps.driver_allocated_memory()` polled every 10 ms, which also counts the allocator's cache of freed blocks (like CUDA's reserved memory). This is the "Sampled peak Metal memory" of the Mac inference branch.
+
+Both cover generation only: in the default pipeline the prompts are encoded and the text encoder freed before any image is generated. Runs made before the live peak was added show "—" in `compare_compression_runs`.
+
+`python -m hart.compression.profile_memory --output … [speed flags]` records the peak live-tensor memory and the peak Metal driver memory per stage: text encoding, each transformer scale, the diffusion head and the decoder. `--empty-cache-in-decoder` (`vae_memory.py`) releases the allocator cache after every upsampling block of the VAE decoder. That lowers the driver peak by about 0.8 GiB with bit-identical output, at about 0.2 s per image. It is off by default and is not used in any reported configuration.
+
 ## Final configurations on another Mac
 
 `evaluation/run_compression_eval100.sh` runs the four reported configurations (dense, fast, fast-small and smallest) on eval100. Each configuration runs in its own process, with the same prompts and seeds. The script then writes a paired comparison against dense to `<output-dir>/comparison.md`. It also records the chip, macOS, torch version, git revision and power source in `machine.json`, and keeps the Mac awake. A finished configuration is skipped when the script is re-run.

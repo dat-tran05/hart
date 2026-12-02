@@ -899,3 +899,37 @@ Directly paired, GPTQ against AWQ + clip is −0.0007 [−0.0060, +0.0045]. By c
 **Decision.** Keep `gptq` as an option, documented and off by default. The reported configurations stay as they are: fast, fast-small, and the AWQ smallest. Use GPTQ only for a W3 HART point, if one is ever reported.
 
 [Output](../samples/eval100/smallest-gptq/) · [Comparison](../samples/eval100/comparison.md) · [Log](../samples/eval100-gptq.log)
+
+## December 1, 2026 · Where the peak memory comes from
+
+**Setup.** New `hart/compression/profile_memory.py`. It records two peaks per stage of a generation. *Tensors* is `torch.mps.current_allocated_memory()`, the bytes held by live tensors, read before and after every module call. *Driver* is `torch.mps.driver_allocated_memory()`, everything Metal holds for the process, including the allocator's cache of freed blocks, polled every 5 ms. Configuration B (encode all prompts, free the text encoder, then generate), 3 dev20 prompts after a warm-up, the cache emptied before each image, M2 Pro 16 GiB. Fast = `--cfg-truncate-last 3 --cfg-truncate-head --skip-blocks 19,20,21,23 --skip-from-pn 36 --diffusion-steps 4` plus the Mac branch fusions. The module hooks slow generation slightly, so seconds here are only for comparing runs with each other.
+
+**Weights and text encoding.** HART occupies 1.54 GiB on the GPU, including the VAE, and the Qwen text encoder 3.31 GiB. While prompts are encoded with both loaded, tensors peak at 5.13 GiB, the largest live-tensor peak of the whole pipeline. Configuration B frees the encoder afterwards, leaving 1.75 GiB resident before generation.
+
+| Stage | Dense: tensors / driver | Fast: tensors / driver |
+| --- | ---: | ---: |
+| Transformer, scales 1–21 | 1.9–2.2 / 2.1–2.6 GiB | 1.9–2.2 / 2.1–2.6 GiB |
+| Transformer, 27×27 | 2.41 / 3.56 GiB | 2.42 / 3.59 GiB |
+| Transformer, 36×36 | 2.83 / 4.56 GiB | 2.41 / 3.59 GiB |
+| Transformer, 48×48 | 3.52 / 5.56 GiB | 2.64 / 3.59 GiB |
+| Transformer, 64×64 | **3.68** / 5.56 GiB | 2.75 / 3.59 GiB |
+| Residual diffusion head | 2.12 / 5.56 GiB | 2.04 / 3.59 GiB |
+| VAE decoder | 3.51 / **7.81** GiB | **3.51** / **7.22** GiB |
+
+**Releasing the cache inside the decoder** (new `hart/compression/vae_memory.py`). `torch.mps.empty_cache()` runs before the decoder and after each of its upsampling ResNet blocks. Fast configuration, same 3 prompts:
+
+| Decoder cache handling | Peak tensors | Peak driver | Decoder time | Output |
+| --- | ---: | ---: | ---: | --- |
+| none (fast as reported) | 3.51 GiB | 6.84 GiB | 1.16 s | reference |
+| emptied before the decoder only | 3.51 GiB | 6.72 GiB | — | — |
+| emptied before the decoder and after every upsampling block | 3.51 GiB | **6.08 GiB** | 1.38 s | bit-identical |
+
+**Interpretation.**
+
+* **The transformer.** Guidance truncation cuts its live-tensor peak by 0.93 GiB (3.68 → 2.75) and its driver peak by 2 GiB (5.56 → 3.59). Truncated scales hold the KV cache and activations for one batch instead of two.
+* **The decoder now sets both peaks,** and nothing in the project changed it. It needs 1.76 GiB of activations on top of the resident weights, since its largest tensors are 128–256 channels at 512² and 1024². Its driver allocation runs to about twice its live tensors, because each ResNet block frees and reallocates tensors of a few hundred MiB and the allocator keeps the freed blocks. That's why the earlier eval100 runs showed the same overall peak, about 8 GiB, for every configuration.
+* **Releasing the cache inside the decoder** lowers the driver peak by 0.76 GiB (−11%) with bit-identical output, at a cost of 0.22 s per image (+19% decoder time, about +3% end to end). The live-tensor peak is a property of the decoder itself. Lowering it would need tiled decoding, which is not exact here: the decoder uses GroupNorm, whose statistics are computed over the whole image, and a self-attention layer over the whole 64×64 latent.
+
+**Decision.** Report the per-stage memory: truncation lowers the transformer's peak, while the decoder sets the overall peak. Keep the in-decoder cache release as an option for 16 GiB machines, off by default (`vae_memory.py`, `profile_memory --empty-cache-in-decoder`). It is not yet a `compression_eval` flag. The M3 Max (36 GiB) has no use for it.
+
+[Profiles](results/memory-m2pro/) · [Log](results/memory-m2pro/profile.log) · [Decoder test log](results/memory-m2pro/profile2.log)

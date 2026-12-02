@@ -28,7 +28,9 @@ import gc
 import json
 import re
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event, Thread
 from statistics import mean, median
 from time import perf_counter
 
@@ -63,6 +65,39 @@ def swap_used_mib() -> float:
 
 
 @torch.inference_mode()
+@contextmanager
+def sampled_live_memory(model, interval: float = 0.005):
+    """Peak bytes held by live tensors (``torch.mps.current_allocated_memory()``) during the block.
+
+    The MPS counterpart of ``torch.cuda.max_memory_allocated()`` (Lab 1), which MPS does not
+    provide: it excludes the allocator's cache of freed blocks, which the driver number includes.
+    Read every ``interval`` seconds and after every transformer block and VAE decoder block, so
+    a short spike inside one block can still be missed and the value is a lower bound.
+    """
+    peak = {"bytes": torch.mps.current_allocated_memory()}
+    stop = Event()
+
+    def sample(*_):
+        peak["bytes"] = max(peak["bytes"], torch.mps.current_allocated_memory())
+
+    def poll():
+        while not stop.wait(interval):
+            sample()
+
+    modules = list(model.blocks) + list(model.vae_proxy[0].decoder.modules())
+    handles = [m.register_forward_hook(sample) for m in modules]
+    thread = Thread(target=poll, daemon=True)
+    thread.start()
+    try:
+        yield peak
+        sample()
+    finally:
+        stop.set()
+        thread.join()
+        for h in handles:
+            h.remove()
+
+
 def encode(text_model, tokenizer, prompt: str, device, dtype, max_token_length: int):
     """Same text path as evaluation.runner.generate, timed with MPS synchronization."""
     with torch.autocast(device_type=device.type, enabled=dtype == torch.float16, dtype=torch.float16):
@@ -228,7 +263,7 @@ def main() -> int:
 
         rows = []
         for index, record in enumerate(records):
-            with sampled_driver_memory(model) as peaks:
+            with sampled_driver_memory(model) as peaks, sampled_live_memory(model) as live:
                 image, timings = run(record)
             pixels = image_to_uint8(image[0])
             save_quality_image(image[0], quality_dir / f"{index:05d}.png")  # scorer's uint8 convention
@@ -236,7 +271,8 @@ def main() -> int:
             path = out / f"{record['id']}.png"
             Image.fromarray(pixels).save(path)
             row = {"id": record["id"], "category": record.get("category", ""), **timings,
-                   "finite": True, "peak_driver_gib": max(peaks.values()) / 2**30, "swap_used_mib": swap_used_mib()}
+                   "finite": True, "peak_driver_gib": max(peaks.values()) / 2**30,
+                   "peak_live_gib": live["bytes"] / 2**30, "swap_used_mib": swap_used_mib()}
             reference = baseline_dir / f"{record['id']}.png"
             if reference.exists() and reference.resolve() != path.resolve():
                 ref = np.asarray(Image.open(reference).convert("RGB"))
@@ -247,7 +283,7 @@ def main() -> int:
                 gc.collect()
                 torch.mps.empty_cache()
                 row["driver_mib_after_clear"] = (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20
-            print(f"  {record['id'][:10]} {timings['end_to_end_seconds']:6.2f}s  peak {row['peak_driver_gib']:.2f} GiB"
+            print(f"  {record['id'][:10]} {timings['end_to_end_seconds']:6.2f}s  peak live {row['peak_live_gib']:.2f} / driver {row['peak_driver_gib']:.2f} GiB"
                   f"  swap {row['swap_used_mib']:.0f} MiB"
                   + (f"  PSNR {row['psnr_vs_dense']:.1f} dB" if "psnr_vs_dense" in row else ""), flush=True)
 
@@ -273,6 +309,7 @@ def main() -> int:
             "median_end_to_end_s": median(latencies),
             "median_generation_s": median(r["generation_seconds"] for r in rows),
             "max_peak_driver_gib": max(r["peak_driver_gib"] for r in rows),
+            "max_peak_live_gib": max(r["peak_live_gib"] for r in rows),
             "max_swap_used_mib": max(r["swap_used_mib"] for r in rows),
             "mean_psnr_vs_dense_db": mean(psnrs) if psnrs else None,
             "dense_storage_mib": report["size"]["dense_storage_mib"],

@@ -1,0 +1,128 @@
+{
+ "flags": {
+  "model_path": "checkpoints/hart-0.7b-1024px/llm",
+  "text_model_path": "checkpoints/Qwen2-VL-1.5B-Instruct",
+  "limit": 3,
+  "recipe": "dense",
+  "calibration": null,
+  "cfg": 4.5,
+  "cfg_truncate_last": 3,
+  "cfg_truncate_head": true,
+  "skip_blocks": "19,20,21,23",
+  "skip_from_pn": 36,
+  "diffusion_steps": 4,
+  "mps_experiment": "fused-rope",
+  "fused_rmsnorm": true,
+  "release_final_kv": true,
+  "empty_cache_before_decoder": true,
+  "empty_cache_in_decoder": true,
+  "save_image": "samples/memory/fast-decoder-release.pt"
+ },
+ "prompts": [
+  "2c2ad5fb5d6707438bc96a1c6a09c1985181ef14",
+  "071ad4471a375c61840df4c0be6dd2493cc84c68",
+  "df737a8b18a4db3b6ba435b55f411cfe9de1fc57"
+ ],
+ "weights": {
+  "hart_gib": 1.5414130613207817,
+  "text_encoder_gib": 3.3128952980041504,
+  "after_load_tensors_gib": 5.087552785873413
+ },
+ "text_encoding": {
+  "tensors_gib": 5.137287139892578,
+  "driver_gib": 5.2115631103515625
+ },
+ "resident_before_generation_gib": 1.7531287670135498,
+ "generation_peak": {
+  "tensors_gib": 3.5117104053497314,
+  "driver_gib": 6.0836181640625
+ },
+ "peak_stage_by_tensors": "image_decoder",
+ "stages": {
+  "idle": {
+   "tensors_gib": 1.7663664817810059,
+   "driver_gib": 5.0972900390625,
+   "seconds": 0.0
+  },
+  "transformer/1": {
+   "tensors_gib": 1.975081443786621,
+   "driver_gib": 2.0836181640625,
+   "seconds": 0.18611837519953647
+  },
+  "transformer/2": {
+   "tensors_gib": 1.9585206508636475,
+   "driver_gib": 2.083648681640625,
+   "seconds": 0.031228097000469763
+  },
+  "transformer/3": {
+   "tensors_gib": 1.878516674041748,
+   "driver_gib": 2.0836639404296875,
+   "seconds": 0.0338935557131966
+  },
+  "transformer/4": {
+   "tensors_gib": 1.883636474609375,
+   "driver_gib": 2.08367919921875,
+   "seconds": 0.03387141631295284
+  },
+  "transformer/5": {
+   "tensors_gib": 1.9064409732818604,
+   "driver_gib": 2.0836944580078125,
+   "seconds": 0.040572944873323046
+  },
+  "transformer/7": {
+   "tensors_gib": 1.9219598770141602,
+   "driver_gib": 2.091522216796875,
+   "seconds": 0.057194638376434646
+  },
+  "transformer/9": {
+   "tensors_gib": 1.9377086162567139,
+   "driver_gib": 2.0915374755859375,
+   "seconds": 0.07605387456715107
+  },
+  "transformer/12": {
+   "tensors_gib": 1.9733781814575195,
+   "driver_gib": 2.216552734375,
+   "seconds": 0.11051370870942871
+  },
+  "transformer/16": {
+   "tensors_gib": 2.0620357990264893,
+   "driver_gib": 2.3415679931640625,
+   "seconds": 0.16865069419145584
+  },
+  "transformer/21": {
+   "tensors_gib": 2.192990779876709,
+   "driver_gib": 2.560333251953125,
+   "seconds": 0.29196611093357205
+  },
+  "transformer/27": {
+   "tensors_gib": 2.414210081100464,
+   "driver_gib": 3.5603485107421875,
+   "seconds": 0.5136164029439291
+  },
+  "transformer/36": {
+   "tensors_gib": 2.4059224128723145,
+   "driver_gib": 3.5603790283203125,
+   "seconds": 0.4250461806853612
+  },
+  "transformer/48": {
+   "tensors_gib": 2.6418840885162354,
+   "driver_gib": 3.560394287109375,
+   "seconds": 0.8634320693090558
+  },
+  "transformer/64": {
+   "tensors_gib": 2.7456295490264893,
+   "driver_gib": 3.5604400634765625,
+   "seconds": 1.9836657360816996
+  },
+  "residual_diffusion": {
+   "tensors_gib": 2.0352091789245605,
+   "driver_gib": 3.5604400634765625,
+   "seconds": 0.28686677757650614
+  },
+  "image_decoder": {
+   "tensors_gib": 3.5117104053497314,
+   "driver_gib": 6.0836181640625,
+   "seconds": 1.3835773329871397
+  }
+ }
+}

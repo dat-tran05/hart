@@ -2,7 +2,8 @@
 
 Reads ``results.json`` from each run (written by ``evaluation.compression_eval``
 with ``--clip``), pairs images by prompt ID (same prompt and seed), and reports
-per configuration: storage, median/p95 latency, peak memory, mean CLIP, the
+per configuration: storage, median/p95 latency, peak memory (live tensors and
+Metal driver), mean CLIP, the
 paired CLIP difference against the baseline with a bootstrap interval over
 prompts, per-category differences and FID.
 
@@ -99,6 +100,8 @@ def main() -> int:
             "median_s": median(seconds),
             "p95_s": percentile(seconds, 0.95),
             "max_peak_driver_gib": max(run["rows"][i]["peak_driver_gib"] for i in ids),
+            # live tensors (lab-style max_memory_allocated); absent in runs made before it was recorded
+            "max_peak_live_gib": max((run["rows"][i].get("peak_live_gib") for i in ids), default=None, key=lambda v: v or 0),
             "mean_clip": mean(run["clip"][i] for i in ids),
             "delta_clip": mean(diffs),
             "delta_clip_ci95": None if name == args.baseline else bootstrap(diffs, args.bootstrap, args.seed),
@@ -109,7 +112,7 @@ def main() -> int:
         }
 
     base_s = results[args.baseline]["median_s"]
-    lines = ["| Configuration | Pipeline storage | Median s/image | p95 s/image | Peak GiB | Mean CLIP "
+    lines = ["| Configuration | Pipeline storage | Median s/image | p95 s/image | Peak live / driver GiB | Mean CLIP "
              "| Paired ΔCLIP [95% CI] | FID | Worst category |",
              "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
     for name, r in results.items():
@@ -118,9 +121,10 @@ def main() -> int:
             f"{r['delta_clip']:+.4f} [{r['delta_clip_ci95'][0]:+.4f}, {r['delta_clip_ci95'][1]:+.4f}]"
         worst = "—" if name == args.baseline else "%s %+.3f" % min(r["delta_clip_by_category"].items(),
                                                                      key=lambda kv: kv[1])
+        live = "—" if r["max_peak_live_gib"] is None else f"{r['max_peak_live_gib']:.2f}"
         fid = "—" if r["fid"] is None else f"{r['fid']:.1f}"
         lines.append(f"| {name} | {r['pipeline_storage_mib']:,.0f} MiB | {r['median_s']:.2f}{speed} | "
-                     f"{r['p95_s']:.2f} | {r['max_peak_driver_gib']:.1f} | {r['mean_clip']:.4f} | {ci} | {fid} | {worst} |")
+                     f"{r['p95_s']:.2f} | {live} / {r['max_peak_driver_gib']:.1f} | {r['mean_clip']:.4f} | {ci} | {fid} | {worst} |")
     table = "\n".join(lines)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.with_suffix(".md").write_text(table + "\n")
