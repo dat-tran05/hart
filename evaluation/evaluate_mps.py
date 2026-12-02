@@ -20,13 +20,22 @@ from functools import partial
 from itertools import product
 from pathlib import Path
 from statistics import median
+from time import perf_counter
 from typing import Any
 
 import torch
 
 from evaluation.quality import prepare_references, save_quality_image, score_images
 from evaluation.run_smoke import read_jsonl
-from evaluation.runner import generate, load_models, mps_memory, resolve_device, mps_stage_timer, sampled_driver_memory
+from evaluation.runner import (
+    generate,
+    load_models,
+    mps_memory,
+    mps_stage_timer,
+    resolve_device,
+    sampled_driver_memory,
+    synchronize,
+)
 from sample_mps import configure_mps_model
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 
@@ -122,7 +131,12 @@ def worker(args: argparse.Namespace) -> int:
             stage_seconds = {}
             timer = mps_stage_timer(stage_seconds) if args.profile else nullcontext
             with sampled_driver_memory(models[0]) as peaks:
+                synchronize(device)
+                started = perf_counter()
                 image, timings = infer(prompt_records, timer)
+                # Context exit can submit work after generate() records its stage timings.
+                synchronize(device)
+                timings["end_to_end_seconds"] = perf_counter() - started
             if args.image_dir:
                 for offset, record in enumerate(prompt_records):
                     index = pending.pop(str(record["id"]), None)
@@ -351,7 +365,8 @@ def parent(args: argparse.Namespace) -> int:
         *(["generation_fid"] if args.fid else []),
     ])
     (output_dir / "metadata.json").write_text(json.dumps({
-        "schema_version": 3,
+        "schema_version": 4,
+        "end_to_end_scope": "synchronized_full_request",
         "matrix": {
             "model_modes": modes, "precisions": precisions, "ema_modes": ema_modes, "batch_sizes": [batch_size],
             "warmup": args.warmup, "trials": args.trials, "seed": args.seed,

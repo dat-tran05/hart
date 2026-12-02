@@ -1,8 +1,68 @@
 # Apple Silicon evaluation tools
 
-These tools implement the first three deployment-evaluation gates: smoke correctness, FP16/FP32 comparison, and auditing the known MPS-to-CPU interpolation fallback. They assume the HART model and Qwen text-model directories have already been downloaded.
+## Mac setup
 
-Run these commands from the repository root on an Apple Silicon Mac.
+Use an Apple Silicon Mac with an arm64 terminal (`uname -m` should print `arm64`). The pinned PyTorch wheel requires macOS 14 or later. The specialized late-grid attention kernel additionally requires macOS 26.2 or later and a passing on-device check. The evaluator can use native attention when that check fails. The reference environment used an M3 Max, macOS 26.6.2, Python 3.11.12 and PyTorch 2.15.0 (`d0f2af8`).
+
+**1. Get the fork and create the environment.** Install `uv` using Homebrew (`brew install uv`) or the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/). Clone the project:
+
+```bash
+git clone https://github.com/dat-tran05/hart.git
+cd hart
+```
+
+While PR #2 is open, run `git switch dat/optimized-inference` in that checkout. After it merges, use `main`. Create the environment once:
+
+```bash
+uv venv --python 3.11.12 .venv
+uv pip install --python .venv/bin/python --index-url https://pypi.org/simple -r evaluation/requirements-mac.txt
+```
+
+Run the evaluator from the repository root. The Mac requirements include inference and quality-scoring dependencies. The root `pyproject.toml` pins the upstream CUDA environment.
+
+**2. Check the GPU before downloading weights.** This compiles and runs a tiny Metal kernel on the active device:
+
+```bash
+.venv/bin/python - <<'PYTHON'
+import torch
+
+assert torch.backends.mps.is_available(), "PyTorch cannot access Metal in this process"
+x = torch.zeros(1, device="mps")
+lib = torch.mps.compile_shader("kernel void probe(device float* x) { x[0] = 1.0f; }")
+lib.probe(x, threads=1)
+assert x.item() == 1.0
+print(torch.backends.mps.get_name(), torch.__version__, torch.version.git_version)
+PYTHON
+```
+
+**3. Download the original checkpoints once.** These revisions match the evaluation environment. HART expects `llm/` and `tokenizer/` side by side, and the optimized loader reads Qwen’s original safetensors shards.
+
+```bash
+.venv/bin/hf download mit-han-lab/hart-0.7b-1024px \
+  llm/config.json llm/pytorch_model.bin tokenizer/config.json tokenizer/pytorch_model.bin \
+  --revision b1521ff1449d6817c685b08614c554e7a5b5b8eb --local-dir checkpoints/hart-0.7b-1024px
+.venv/bin/hf download mit-han-lab/Qwen2-VL-1.5B-Instruct \
+  --revision 6e5b5399a390528a3b2c9f5109fb795553d3db71 --local-dir checkpoints/Qwen2-VL-1.5B-Instruct
+```
+
+**4. Verify both models on one prompt.** Each model gets one warmup and one timed request using the first prompt from the checked-in manifest. Use a fresh output directory each time.
+
+```bash
+bash evaluation/run_mjhq_performance_evaluation.sh \
+  --base --optimized --batch-size 1 \
+  --model-path checkpoints/hart-0.7b-1024px/llm \
+  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
+  --prompts evaluation/prompts/mjhq-dev20.jsonl \
+  --warmup 1 --trials 1 --output-dir evaluation-results/mac-smoke
+```
+
+Look for two `success` rows in `evaluation-results/mac-smoke/matrix/summary.csv`. For the 20-prompt comparison, use `--trials 20` and a new output directory. Share the chip, macOS version and `matrix/metadata.json` with your results. To collect quality scores as well, download the CLIP checkpoint below and follow [All five metrics](#all-five-metrics-on-the-same-mjhq-prompts) for the matching MJHQ reference images.
+
+```bash
+.venv/bin/hf download openai/clip-vit-base-patch32 \
+  config.json preprocessor_config.json merges.txt vocab.json tokenizer.json tokenizer_config.json special_tokens_map.json pytorch_model.bin \
+  --revision 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268 --local-dir checkpoints/clip-vit-base-patch32
+```
 
 ## Optimized MPS inference
 
@@ -240,6 +300,8 @@ bash evaluation/run_mjhq_performance_evaluation.sh \
 With this manifest, ten trials time ten distinct prompts at batch 1 or twenty at batch 2. Larger batches are available with `--base` alone. To compare stored and EMA weights on the baseline, supply `--ema-modes no-ema,ema` and an `ema_model.bin` in the HART model directory.
 
 Each configuration starts in a fresh process. After warmup, each trial generates its batch once. The runner samples Metal driver allocation every 10 ms and at the decoder boundary during that generation. The summary's `sampled_peak_driver_bytes` is the largest sampled value across all timed trials. The other allocation columns are post-generation snapshots.
+
+For both models, `end_to_end_seconds` measures synchronized wall time around the full request, including seeding, text encoding, generation, and per-request setup and cleanup. Model loading, warmups, memory sampler setup, PNG writes and scoring fall outside the timer. The text and generation columns are inner stage measurements. Reports with `end_to_end_scope: synchronized_full_request` in `metadata.json` use this definition. Earlier reports summed the two stages. Use the same timing definition on both sides of a speedup comparison.
 
 Add `--profile` to the same command to time transformer grid scales, residual diffusion, decoding, and CPU resize fallback during the generation that produces the scored images. See `matrix/stage_timings.csv` for stage durations and `matrix/fallback_events.csv` for individual resize events. The `profile` column identifies instrumented runs. GPU synchronization at stage boundaries can affect latency and throughput, so use the same setting for both models in a comparison. A failed configuration appears in the summary and makes the command exit nonzero after the remaining configurations finish.
 
