@@ -73,9 +73,6 @@ def parse_args(argv):
                          "fused-silu", "fused-rope-silu", "reuse-rope", "reuse-rope-silu"), default="baseline")
     for name, help_text in RUNTIME_FLAGS.items():
         runtime.add_argument("--" + name.replace("_", "-"), action=argparse.BooleanOptionalAction, help=help_text)
-    runtime.add_argument("--keep-text-encoder", action=argparse.BooleanOptionalAction, default=False)
-    runtime.add_argument("--release-final-kv", action=argparse.BooleanOptionalAction, default=True)
-    runtime.add_argument("--empty-cache-between-images", action=argparse.BooleanOptionalAction, default=True)
 
     results = parser.add_argument_group("measurement and output")
     results.add_argument("--output-dir", required=True, type=Path)

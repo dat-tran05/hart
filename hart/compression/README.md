@@ -60,15 +60,10 @@ Order of application: structured pruning, unstructured pruning, then quantizatio
 
 ## Runtime options (not part of the recipe)
 
-These are flags of `python -m evaluation.evaluate`, not recipe keys. The
-first three only change memory behaviour and never change the generated pixels;
-the others change the sampling or the text encoder and are marked as such.
+The dataset evaluator pre-encodes prompts, frees Qwen before image generation, releases each layer’s KV cache after its final use, and clears unused MPS memory between images. All presets share these settings.
 
 | Flag | Default | Turn off with |
 | --- | --- | --- |
-| Release each layer's attention cache after its last use | on | `--no-release-final-kv` |
-| Pre-encode prompts, then free the Qwen text encoder | on | `--keep-text-encoder` |
-| Clear the MPS allocator cache after every image | on | `--no-empty-cache-between-images` |
 | Guidance truncation: no CFG at the last K scales (changes the images; see `speed.py`) | off (`--cfg-truncate-last 0`) | `--cfg-truncate-last 0` |
 | With guidance truncation, also run the residual diffusion head on the conditional half only | off | omit `--cfg-truncate-head` |
 | Residual diffusion head sampling steps (model default 8; fewer steps changes the images) | `--diffusion-steps 0` (default) | `--diffusion-steps 0` |

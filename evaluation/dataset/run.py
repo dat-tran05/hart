@@ -69,6 +69,25 @@ def describe_run(args):
     return configuration
 
 
+def spatial_transformer_macs(model, ffn_widths, skipped_blocks, skip_from_pn, cfg_truncate_last):
+    """Dense-equivalent MACs per image for HART spatial attention and gated FFNs."""
+    width = model.C
+    keys = model.context_token
+    macs = 0
+    for scale, side in enumerate(model.patch_nums[1:], start=1):
+        tokens = side ** 2
+        keys += tokens
+        branches = 1 if scale >= len(model.patch_nums) - cfg_truncate_last else 2
+        for block, ffn_width in enumerate(ffn_widths):
+            if block in skipped_blocks and side >= skip_from_pn:
+                continue
+            projections = 4 * tokens * width ** 2
+            attention = 2 * tokens * keys * width
+            gated_ffn = 3 * tokens * width * ffn_width
+            macs += branches * (projections + attention + gated_ffn)
+    return macs
+
+
 def main(argv) -> int:
     args = parse_args(argv)
     records = select_records(args)
@@ -105,11 +124,11 @@ def main(argv) -> int:
     model, text_model, tokenizer = load_models(
         args.model_path, args.text_model_path, device, dtype, False, optimized=args.generation_only_load,
         stream_text_weights=args.stream_text_weights, defer_text_streaming=bool(args.text_quant))
-    model.release_final_kv = args.release_final_kv
+    model.release_final_kv = True
     if args.mps_experiment != "baseline" or args.fused_rmsnorm:
         from sample_mps import configure_mps_model
         configure_mps_model(model, dtype, args.mps_experiment, fused_rmsnorm=args.fused_rmsnorm,
-                            release_final_kv=args.release_final_kv)
+                            release_final_kv=True)
 
     # Mapped weights have no registered parameters. Count their CPU tensors once.
     text_params = sum(p.numel() for p in text_model.parameters()) + sum(
@@ -129,6 +148,7 @@ def main(argv) -> int:
         from hart.modules.diffusion import create_diffusion
         model.diffloss.gen_diffusion = create_diffusion(timestep_respacing=str(args.diffusion_steps),
                                                         noise_schedule="cosine")
+    skipped_blocks = [int(i) for i in args.skip_blocks.split(",") if i.strip()]
     inference = None
     text_encoder = encode_prompts
     request_context = nullcontext
@@ -138,8 +158,7 @@ def main(argv) -> int:
 
         if args.text_quant and args.stream_text_weights:
             stream_compressed_text_model(text_model)
-        skipped = ([int(i) for i in args.skip_blocks.split(",") if i.strip()]
-                   if args.skip_from_pn <= model.patch_nums[-1] else [])
+        skipped = skipped_blocks if args.skip_from_pn <= model.patch_nums[-1] else []
         inference = OptimizedInference((model, text_model, tokenizer), skipped_final_blocks=skipped, options=options,
                                        cache_text_stage=(args.cfg_truncate_last < len(model.patch_nums) and
                                                          not (skipped and args.skip_from_pn <= 1)))
@@ -147,16 +166,14 @@ def main(argv) -> int:
         request_context = inference.enabled
 
     encoded: dict[str, tuple] = {}
-    if not args.keep_text_encoder:
-        for record in [*warmup_records, *records]:
-            encoded[record["id"]] = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length, text_encoder)
-        if inference is not None:
-            inference.release_text_encoder()
-            text_encoder = None
-        del text_model
-        text_model = None
-        gc.collect()
-        torch.mps.empty_cache()
+    for record in [*warmup_records, *records]:
+        encoded[record["id"]] = encode(text_model, tokenizer, record["prompt"], device, dtype,
+                                       args.max_token_length, text_encoder)
+    if inference is not None:
+        inference.release_text_encoder()
+    del text_model, text_encoder
+    gc.collect()
+    torch.mps.empty_cache()
 
     report = compress_model(model, parse_recipe(args.hart_recipe), calibration)
     guidance = install_guidance_truncation(model, args.cfg_truncate_last, args.cfg_truncate_head)
@@ -165,10 +182,7 @@ def main(argv) -> int:
     torch.mps.empty_cache()
 
     def run(record, timer=None):
-        if args.keep_text_encoder:
-            context, text_seconds = encode(text_model, tokenizer, record["prompt"], device, dtype, args.max_token_length, text_encoder)
-        else:
-            context, text_seconds = encoded[record["id"]]
+        context, text_seconds = encoded[record["id"]]
         with request_context():
             image, generation_seconds = generate_from_context(model, context, int(record["seed"]) + args.seed_offset, device, dtype, args.cfg, timer)
         return image, {"text_encoding_seconds": text_seconds, "generation_seconds": generation_seconds}
@@ -191,8 +205,7 @@ def main(argv) -> int:
                 set_profile_enabled(False)
             synchronize(device)
             elapsed = perf_counter() - started
-            if not args.keep_text_encoder:
-                elapsed += timings["text_encoding_seconds"]
+            elapsed += timings["text_encoding_seconds"]
             timings["end_to_end_seconds"] = elapsed
         pixels = image_to_uint8(image[0])
         save_quality_image(image[0], quality_dir / f"{index:05d}.png")  # scorer's uint8 convention
@@ -214,19 +227,21 @@ def main(argv) -> int:
             row.update(psnr_vs_dense=score, identical_to_dense=score is None)
             similarity = "  identical pixels" if score is None else f"  PSNR {score:.1f} dB"
         rows.append(row)
-        if args.empty_cache_between_images:
-            gc.collect()
-            torch.mps.empty_cache()
-            row["driver_mib_after_clear"] = (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20
+        gc.collect()
+        torch.mps.empty_cache()
+        row["driver_mib_after_clear"] = (mps_memory() or {}).get("driver_allocated_bytes", 0) / 2**20
         print(f"  {record['id'][:10]} {timings['end_to_end_seconds']:6.2f}s  peak live {row['peak_live_gib']:.2f} / driver {row['peak_driver_gib']:.2f} GiB"
               f"  swap {row['swap_used_mib']:.0f} MiB{similarity}", flush=True)
 
     latencies = [r["end_to_end_seconds"] for r in rows]
     psnrs = [r["psnr_vs_dense"] for r in rows if r.get("psnr_vs_dense") is not None]
+    pipeline_mib = report["size"]["dense_storage_mib"] + text_report["storage_mib"]
+    # HART keeps its VAE outside the registered module tree used by model_size.
+    vae_mib = sum(p.numel() * p.element_size() for p in model.vae_proxy[0].parameters()) / 2**20
     summary = {
         "recipe": args.hart_recipe,
         "optimized": args.optimized,
-        "empty_cache_between_images": args.empty_cache_between_images,
+        "empty_cache_between_images": True,
         "text_quant": args.text_quant or "fp16",
         "text_storage_mib": text_report.get("storage_mib"),
         "cfg_truncate_last": args.cfg_truncate_last,
@@ -236,12 +251,15 @@ def main(argv) -> int:
         "skip_blocks": f"{args.skip_blocks}@pn>={args.skip_from_pn}" if args.skip_blocks else "off",
         "diffusion_steps": args.diffusion_steps or "default",
         "prompts": len(rows),
-        "release_final_kv": args.release_final_kv,
-        "text_encoder_freed": not args.keep_text_encoder,
+        "release_final_kv": True,
+        "text_encoder_freed": True,
         "median_end_to_end_s": median(latencies),
         "p95_end_to_end_s": float(np.percentile(latencies, 95, method="inverted_cdf")),
         "images_per_second": len(latencies) / sum(latencies),
-        "pipeline_storage_mib": report["size"]["dense_storage_mib"] + text_report["storage_mib"],
+        "pipeline_storage_mib": pipeline_mib,
+        "total_weight_storage_mib": pipeline_mib + vae_mib,
+        "spatial_transformer_macs_per_image": spatial_transformer_macs(
+            model, report["ffn_hidden"], skipped_blocks, args.skip_from_pn, args.cfg_truncate_last),
         "median_generation_s": median(r["generation_seconds"] for r in rows),
         "max_peak_driver_gib": max(r["peak_driver_gib"] for r in rows),
         "max_peak_live_gib": max(r["peak_live_gib"] for r in rows),
@@ -256,7 +274,7 @@ def main(argv) -> int:
         report["optimized_runtime"] = inference.measurements()
     guidance.remove()
     skipper.remove()
-    del model, text_model, tokenizer, encoded, request_context, text_encoder, inference, guidance, skipper
+    del model, tokenizer, encoded, request_context, inference, guidance, skipper
     gc.collect()
     torch.mps.empty_cache()
     if args.clip or args.fid:
@@ -265,8 +283,7 @@ def main(argv) -> int:
         summary["generation_fid"] = quality.get("generation_fid")
         report["quality"] = quality
 
-    report["end_to_end_scope"] = ("synchronized_full_request" if args.keep_text_encoder
-                                  else "preencoded_text_plus_synchronized_request")
+    report["end_to_end_scope"] = "preencoded_text_plus_synchronized_request"
     report["text_encoder"] = text_report
     data = dict(configuration=configuration, summary=summary, report=report, rows=rows)
     if reference:

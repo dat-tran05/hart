@@ -52,7 +52,8 @@ def compare(directory, data, reference_directory, previous, differences):
             matches += int(np.array_equal(np.asarray(a.convert("RGB")), np.asarray(b.convert("RGB"))))
         wins += row["end_to_end_seconds"] < earlier[row["id"]]["end_to_end_seconds"]
     fields = ("median_end_to_end_s", "p95_end_to_end_s", "images_per_second", "max_peak_live_gib",
-              "max_peak_driver_gib", "pipeline_storage_mib", "mean_clip_cosine", "generation_fid")
+              "max_peak_driver_gib", "pipeline_storage_mib", "total_weight_storage_mib", "spatial_transformer_macs_per_image",
+              "mean_clip_cosine", "generation_fid")
     metrics = {}
     for key in fields:
         metrics[key] = [run["summary"].get(key) for run in (previous, data)]

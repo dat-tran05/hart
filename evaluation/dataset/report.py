@@ -61,6 +61,8 @@ def summarize(run, base, is_baseline, args, dense_text_mib):
     return {
         "prompts": len(rows), "hart_storage_mib": hart, "text_storage_mib": text,
         "pipeline_storage_mib": hart + text if hart is not None and text is not None else None,
+        "total_weight_storage_mib": summary.get("total_weight_storage_mib"),
+        "spatial_transformer_macs_per_image": summary.get("spatial_transformer_macs_per_image"),
         "median_s": median(seconds), "p95_s": seconds[math.ceil(0.95 * len(seconds)) - 1],
         "images_per_second": len(seconds) / sum(seconds),
         "max_peak_driver_gib": max(row["peak_driver_gib"] for row in rows.values()),
@@ -115,8 +117,8 @@ def main(argv):
                    for name, run in runs.items()}
     except ValueError as exc:
         parser.error(str(exc))
-    lines = ["| Run | Storage MiB | Median s/image | p95 s/image | Images/s | Peak live / driver GiB | Mean CLIP | Paired ΔCLIP [95% CI] | FID | Worst category ΔCLIP |",
-             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
+    lines = ["| Run | HART + Qwen MiB | Total weights GiB (est.) | Spatial transformer T MACs/image (est.) | Median s/image | p95 s/image | Images/s | Peak live / driver GiB | Mean CLIP | Paired ΔCLIP [95% CI] | FID | Worst category ΔCLIP |",
+             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |"]
     notes = []
     for name, r in results.items():
         ci = r["delta_clip_ci95"]
@@ -127,7 +129,12 @@ def main(argv):
             notes.append(f"{name} differs from {baseline} in {', '.join(r['measurement_differences'])}.")
         elif name != baseline:
             speed = f" ({results[baseline]['median_s']/r['median_s']:.2f}×)"
-        lines.append(f"| {name} | {format_value(r['pipeline_storage_mib'], ',.0f')} | {r['median_s']:.3f}{speed} | "
+        weight_mib = r["total_weight_storage_mib"]
+        macs = r["spatial_transformer_macs_per_image"]
+        lines.append(f"| {name} | {format_value(r['pipeline_storage_mib'], ',.0f')} | "
+                     f"{format_value(weight_mib / 1024 if weight_mib is not None else None, '.2f')} | "
+                     f"{format_value(macs / 1e12 if macs is not None else None, '.2f')} | "
+                     f"{r['median_s']:.3f}{speed} | "
                      f"{r['p95_s']:.3f} | {r['images_per_second']:.3f} | {format_value(r['max_peak_live_gib'], '.2f')} / "
                      f"{r['max_peak_driver_gib']:.2f} | {format_value(r['mean_clip'], '.4f')} | {delta} | "
                      f"{format_value(r['fid'], '.2f')} | {worst} |")
