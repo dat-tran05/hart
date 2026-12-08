@@ -88,39 +88,9 @@ def spatial_transformer_macs(model, ffn_widths, skipped_blocks, skip_from_pn, cf
     return macs
 
 
-def main(argv) -> int:
-    args = parse_args(argv)
-    records = select_records(args)
-    reference = load_reference(args.compare_to) if args.compare_to else None
-    if reference:
-        requested = [dict(r, seed=int(r["seed"]) + args.seed_offset) for r in records]
-        check_rows(indexed_rows(requested), indexed_rows(reference[1]["rows"]))
+def prepare_models(args, device, dtype):
+    """Load the models and configure shared generation paths before encoding prompts."""
     options = runtime_options(args)
-    calibration = load_calibration(args.calibration) if args.calibration else None
-    baseline_dir = args.baseline_dir or args.output_dir / "dense"
-    device = resolve_device("mps")
-    dtype = torch.float16
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    if any(args.output_dir.iterdir()):
-        raise ValueError(f"Choose an empty output directory: {args.output_dir}")
-    # Exclusive create also prevents concurrent writers from using an empty directory.
-    with (args.output_dir / "manifest.jsonl").open("x") as handle:
-        for record in records:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    configuration = describe_run(args)
-    summary_path = args.output_dir / "summary.csv"
-    warmup_records = [records[i % len(records)] for i in range(args.warmup)]
-    references = None
-    if args.fid:
-        references = args.output_dir / "references"
-        if not references.exists():
-            prepare_references(records, args.reference_dir, references)
-
-    out = args.output_dir
-    quality_dir = out / "quality"
-    quality_dir.mkdir(exist_ok=True)
-    print(f"=== {args.hart_recipe} -> {out}", flush=True)
-
     model, text_model, tokenizer = load_models(
         args.model_path, args.text_model_path, device, dtype, False, optimized=args.generation_only_load,
         stream_text_weights=args.stream_text_weights, defer_text_streaming=bool(args.text_quant))
@@ -164,6 +134,44 @@ def main(argv) -> int:
                                                          not (skipped and args.skip_from_pn <= 1)))
         text_encoder = inference.encode
         request_context = inference.enabled
+
+    return model, text_model, tokenizer, text_report, inference, text_encoder, request_context, skipped_blocks
+
+
+def main(argv) -> int:
+    args = parse_args(argv)
+    records = select_records(args)
+    reference = load_reference(args.compare_to) if args.compare_to else None
+    if reference:
+        requested = [dict(r, seed=int(r["seed"]) + args.seed_offset) for r in records]
+        check_rows(indexed_rows(requested), indexed_rows(reference[1]["rows"]))
+    calibration = load_calibration(args.calibration) if args.calibration else None
+    baseline_dir = args.baseline_dir or args.output_dir / "dense"
+    device = resolve_device("mps")
+    dtype = torch.float16
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if any(args.output_dir.iterdir()):
+        raise ValueError(f"Choose an empty output directory: {args.output_dir}")
+    # Exclusive create also prevents concurrent writers from using an empty directory.
+    with (args.output_dir / "manifest.jsonl").open("x") as handle:
+        for record in records:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    configuration = describe_run(args)
+    summary_path = args.output_dir / "summary.csv"
+    warmup_records = [records[i % len(records)] for i in range(args.warmup)]
+    references = None
+    if args.fid:
+        references = args.output_dir / "references"
+        if not references.exists():
+            prepare_references(records, args.reference_dir, references)
+
+    out = args.output_dir
+    quality_dir = out / "quality"
+    quality_dir.mkdir(exist_ok=True)
+    print(f"=== {args.hart_recipe} -> {out}", flush=True)
+
+    (model, text_model, tokenizer, text_report, inference, text_encoder,
+     request_context, skipped_blocks) = prepare_models(args, device, dtype)
 
     encoded: dict[str, tuple] = {}
     for record in [*warmup_records, *records]:
