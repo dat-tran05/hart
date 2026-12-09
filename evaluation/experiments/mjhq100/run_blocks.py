@@ -32,7 +32,7 @@ def worker(mode, start):
     import torch
     from evaluation.runner import generate, load_models, sampled_driver_memory
     from evaluation.quality import save_quality_image
-    from sample_mps import configure_mps_model
+    from hart.sampling import configure_mps_model
 
     device = torch.device("mps")
     models = load_models(

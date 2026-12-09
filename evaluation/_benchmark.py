@@ -37,7 +37,7 @@ from evaluation.runner import (
     sampled_driver_memory,
     synchronize,
 )
-from sample_mps import configure_mps_model
+from hart.sampling import configure_mps_model
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 
 

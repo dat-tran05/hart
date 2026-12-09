@@ -96,7 +96,7 @@ def prepare_models(args, device, dtype):
         stream_text_weights=args.stream_text_weights, defer_text_streaming=bool(args.text_quant))
     model.release_final_kv = True
     if args.mps_experiment != "baseline" or args.fused_rmsnorm:
-        from sample_mps import configure_mps_model
+        from hart.sampling import configure_mps_model
         configure_mps_model(model, dtype, args.mps_experiment, fused_rmsnorm=args.fused_rmsnorm,
                             release_final_kv=True)
 

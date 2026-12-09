@@ -12,7 +12,7 @@ import torch
 from evaluation.runner import sample_generation_peak
 from evaluation.run_smoke import read_jsonl
 from hart.modules.networks.basic_hart import get_position_ids
-from sample_mps import add_model_arguments, generate_batch, load_models, save_images
+from hart.sampling import add_model_arguments, generate_batch, load_models, save_images
 
 PROMPTS = (
     "A red bicycle leaning against a blue wall",
