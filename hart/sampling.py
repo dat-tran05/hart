@@ -16,7 +16,9 @@ def save_images(sample_imgs, output):
         path = output
         if len(sample_imgs) > 1:
             path = output.with_name(f"{output.stem}-{index:02d}{output.suffix}")
-        pixels = image.float().clamp(0, 1).mul(255).byte().permute(1, 2, 0).cpu().numpy()
+        if image.dtype != torch.uint8:
+            image = image.float().clamp(0, 1).mul(255).byte()
+        pixels = image.permute(1, 2, 0).cpu().numpy()
         Image.fromarray(pixels).save(path)
         print(f"Image saved to {path}")
 

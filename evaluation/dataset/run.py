@@ -8,8 +8,6 @@ import hashlib
 import json
 import platform
 import subprocess
-from contextlib import nullcontext
-from dataclasses import asdict
 from pathlib import Path
 from statistics import mean, median
 from time import perf_counter
@@ -20,17 +18,17 @@ from PIL import Image
 
 from evaluation.mjhq_subset import balanced_mjhq_records
 from evaluation.dataset.inference import encode, generate_from_context, sampled_live_memory, swap_used_mib
-from evaluation.dataset.options import parse_args, runtime_options
+from evaluation.dataset.generator import apply_image_recipe, prepare_models
+from evaluation.dataset.options import parse_args
+from hart.inference_options import describe_recipe
 from evaluation.dataset.comparison import (check_rows, compare, indexed_rows, load_reference,
                                            measurement_differences, measurement_settings)
 from evaluation.run_smoke import read_jsonl
 from hart.utils.profiling import profile_events, reset_profile_events, set_profile_enabled
 from evaluation.quality import prepare_references, save_quality_image, score_images
-from evaluation.runner import (image_to_uint8, load_models, mps_memory, mps_stage_timer, resolve_device,
+from evaluation.runner import (image_to_uint8, mps_memory, mps_stage_timer, resolve_device,
                                sampled_driver_memory, synchronize)
-from hart.compression.speed import install_block_skip, install_guidance_truncation
-from hart.compression import compress_model, load_calibration, parse_recipe
-from hart.utils import encode_prompts
+from hart.compression import load_calibration
 
 
 def psnr(a: np.ndarray, b: np.ndarray) -> float | None:
@@ -88,56 +86,6 @@ def spatial_transformer_macs(model, ffn_widths, skipped_blocks, skip_from_pn, cf
     return macs
 
 
-def prepare_models(args, device, dtype):
-    """Load the models and configure shared generation paths before encoding prompts."""
-    options = runtime_options(args)
-    model, text_model, tokenizer = load_models(
-        args.model_path, args.text_model_path, device, dtype, False, optimized=args.generation_only_load,
-        stream_text_weights=args.stream_text_weights, defer_text_streaming=bool(args.text_quant))
-    model.release_final_kv = True
-    if args.mps_experiment != "baseline" or args.fused_rmsnorm:
-        from hart.sampling import configure_mps_model
-        configure_mps_model(model, dtype, args.mps_experiment, fused_rmsnorm=args.fused_rmsnorm,
-                            release_final_kv=True)
-
-    # Mapped weights have no registered parameters. Count their CPU tensors once.
-    text_params = sum(p.numel() for p in text_model.parameters()) + sum(
-        module._mapped_weight.numel() for module in text_model.modules() if hasattr(module, "_mapped_weight"))
-    text_report = {"storage_mib": text_params * 2 / 2**20, "params": text_params}
-    if args.text_quant:
-        from hart.compression.text_encoder import parse_text_spec, quantize_text_encoder_
-        calib_prompts = [json.loads(l)["prompt"] for l in args.text_calibration.read_text().splitlines() if l.strip()]
-        text_report = quantize_text_encoder_(
-            text_model, parse_text_spec(args.text_quant),
-            lambda p: encode(text_model, tokenizer, p, device, dtype, args.max_token_length), calib_prompts)
-        gc.collect()
-        torch.mps.empty_cache()
-        print(f"text encoder: {text_report}", flush=True)
-
-    if args.diffusion_steps:
-        from hart.modules.diffusion import create_diffusion
-        model.diffloss.gen_diffusion = create_diffusion(timestep_respacing=str(args.diffusion_steps),
-                                                        noise_schedule="cosine")
-    skipped_blocks = [int(i) for i in args.skip_blocks.split(",") if i.strip()]
-    inference = None
-    text_encoder = encode_prompts
-    request_context = nullcontext
-    if any(asdict(options).values()) or args.stream_text_weights or args.generation_only_load:
-        from evaluation.experiments.optimized import OptimizedInference
-        from evaluation.experiments.optimized.generation_memory import stream_compressed_text_model
-
-        if args.text_quant and args.stream_text_weights:
-            stream_compressed_text_model(text_model)
-        skipped = skipped_blocks if args.skip_from_pn <= model.patch_nums[-1] else []
-        inference = OptimizedInference((model, text_model, tokenizer), skipped_final_blocks=skipped, options=options,
-                                       cache_text_stage=(args.cfg_truncate_last < len(model.patch_nums) and
-                                                         not (skipped and args.skip_from_pn <= 1)))
-        text_encoder = inference.encode
-        request_context = inference.enabled
-
-    return model, text_model, tokenizer, text_report, inference, text_encoder, request_context, skipped_blocks
-
-
 def main(argv) -> int:
     args = parse_args(argv)
     records = select_records(args)
@@ -168,7 +116,7 @@ def main(argv) -> int:
     out = args.output_dir
     quality_dir = out / "quality"
     quality_dir.mkdir(exist_ok=True)
-    print(f"=== {args.hart_recipe} -> {out}", flush=True)
+    print(f"{describe_recipe(args, device)} -> {out}", flush=True)
 
     (model, text_model, tokenizer, text_report, inference, text_encoder,
      request_context, skipped_blocks) = prepare_models(args, device, dtype)
@@ -183,9 +131,7 @@ def main(argv) -> int:
     gc.collect()
     torch.mps.empty_cache()
 
-    report = compress_model(model, parse_recipe(args.hart_recipe), calibration)
-    guidance = install_guidance_truncation(model, args.cfg_truncate_last, args.cfg_truncate_head)
-    skipper = install_block_skip(model, args.skip_blocks, args.skip_from_pn)
+    report, guidance, skipper = apply_image_recipe(model, args, calibration)
     gc.collect()
     torch.mps.empty_cache()
 

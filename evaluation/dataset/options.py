@@ -5,32 +5,9 @@ from dataclasses import fields
 from pathlib import Path
 
 from evaluation.experiments.optimized import RuntimeOptions
-from hart.compression import parse_recipe, recipe_needs_calibration
 from hart.compression.text_encoder import parse_text_spec
-
-
-FAST = dict(cfg_truncate_last=3, cfg_truncate_head=True, skip_blocks="19,20,21,23",
-            skip_from_pn=36, diffusion_steps=4, fused_rope=True, fused_rmsnorm=True)
-PRESETS = {
-    "dense": {},
-    "fast": FAST,
-    "fast-small": dict(FAST, hart_recipe="w=4,g=64,awq_clip=1", text_quant="w=4,g=128,awq=1,clip=1,emb=1"),
-    "smallest": dict(hart_recipe="w=4,g=128,awq_clip=1", text_quant="w=3,g=128,awq=1,clip=1,emb=1",
-                     cfg_truncate_last=3, cfg_truncate_head=True),
-}
-RUNTIME_FLAGS = {
-    "fused_rope": "Fuse rotary position embeddings on Metal",
-    "fused_rmsnorm": "Fuse the RMSNorm tail on Metal",
-    "late_attention": "Skip exact-zero probability tiles on supported late grids",
-    "cache_conditioning": "Cache the Qwen system prefix and HART unconditional text stage",
-    "optimize_diffusion": "Reuse timestep and conditioning work in residual denoising",
-    "optimize_vae": "Fuse high-resolution VAE decoder operations",
-    "optimize_generation": "Optimize area resize, sampling, scale embeddings and posterior updates",
-    "stream_text_weights": "Stream Qwen embeddings and MLP matrices from CPU",
-    "compact_kv": "Fuse rotary and late KV append where supported",
-    "park_kv": "Park eligible late attention caches on CPU between grids",
-    "generation_only_load": "Omit the training mask and VAE encoder and release scale logits",
-}
+from hart.inference_options import (RUNTIME_FLAGS, TEXT_CALIBRATION, add_asset_arguments, add_recipe_arguments,
+                                    recipe_defaults, resolve_assets)
 
 
 def parse_args(argv):
@@ -45,17 +22,17 @@ def parse_args(argv):
     workload.add_argument("--limit", type=int, default=0, help="First N manifest rows for a smoke run")
     workload.add_argument("--batch-size", type=int, choices=[1], default=1)
     workload.add_argument("--warmup", type=int, default=1)
-    workload.add_argument("--model-path", default="checkpoints/hart-0.7b-1024px/llm")
-    workload.add_argument("--text-model-path", default="checkpoints/Qwen2-VL-1.5B-Instruct")
+    workload.add_argument("--model-path")
+    workload.add_argument("--text-model-path")
     workload.add_argument("--seed-offset", type=int, default=0)
     workload.add_argument("--max-token-length", type=int, default=300)
 
+    add_asset_arguments(workload)
+
     compression = parser.add_argument_group("weight compression and pruning")
-    compression.add_argument("--preset", choices=PRESETS, default="dense")
     compression.add_argument("--hart-recipe", help="HART quantization and pruning, e.g. w=4,g=64,awq_clip=1")
     compression.add_argument("--text-quant", help="Qwen quantization, e.g. w=4,g=128,awq=1,clip=1,emb=1")
-    compression.add_argument("--calibration", type=Path)
-    compression.add_argument("--text-calibration", type=Path, default=Path("evaluation/prompts/calib20.jsonl"))
+    compression.add_argument("--text-calibration", type=Path, default=TEXT_CALIBRATION)
 
     sampling = parser.add_argument_group("generation")
     sampling.add_argument("--cfg", type=float, default=4.5)
@@ -68,7 +45,7 @@ def parse_args(argv):
     runtime = parser.add_argument_group("MPS runtime and memory")
     modes = runtime.add_mutually_exclusive_group()
     modes.add_argument("--base", action="store_true", help="Start with the standard runtime (default)")
-    modes.add_argument("--optimized", action="store_true", help="Enable all runtime techniques before individual overrides")
+    add_recipe_arguments(parser, runtime_group=modes)
     runtime.add_argument("--mps-experiment", choices=("baseline", "resize", "cache", "both", "fused-rope",
                          "fused-silu", "fused-rope-silu", "reuse-rope", "reuse-rope-silu"), default="baseline")
     for name, help_text in RUNTIME_FLAGS.items():
@@ -79,20 +56,16 @@ def parse_args(argv):
     results.add_argument("--clip", action="store_true")
     results.add_argument("--fid", action="store_true")
     results.add_argument("--profile", action="store_true", help="Time stages inside each measured generation")
-    results.add_argument("--clip-model", default="checkpoints/clip-vit-base-patch32")
+    results.add_argument("--clip-model")
     results.add_argument("--reference-dir", type=Path, default=Path("samples/mjhq-reference"))
     results.add_argument("--baseline-dir", type=Path, help="Legacy dense image directory for PSNR")
     results.add_argument("--compare-to", type=Path, help="Existing result directory or results.json for paired comparison")
 
     # Apply bundle defaults before parsing explicit flags so overrides are order independent.
     selector = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    selector.add_argument("--preset", choices=PRESETS, default="dense")
-    selector.add_argument("--optimized", action="store_true")
+    add_recipe_arguments(selector)
     selected, _ = selector.parse_known_args(argv)
-    defaults = dict.fromkeys(RUNTIME_FLAGS, selected.optimized)
-    defaults.update(hart_recipe="dense", text_quant="", cfg_truncate_head=False)
-    defaults.update(PRESETS[selected.preset])
-    parser.set_defaults(**defaults)
+    parser.set_defaults(**recipe_defaults(selected))
     args = parser.parse_args(argv)
     if args.per_category is not None and (args.dataset_dir is None or args.per_category < 1):
         parser.error("--per-category requires --dataset-dir and a positive count")
@@ -101,7 +74,7 @@ def parse_args(argv):
     if args.limit < 0 or args.warmup < 0 or args.max_token_length <= 0:
         parser.error("Invalid prompt limit, warmup count or maximum token length")
     try:
-        recipe = parse_recipe(args.hart_recipe)
+        resolve_assets(args, "mps", args.hart_recipe)
         parse_text_spec(args.text_quant)
         skipped = [int(i) for i in args.skip_blocks.split(",") if i.strip()]
     except ValueError as exc:
@@ -112,10 +85,7 @@ def parse_args(argv):
         parser.error("Invalid guidance truncation schedule")
     if args.diffusion_steps < 0 or args.skip_from_pn < 0:
         parser.error("Diffusion steps and skip grid must be nonnegative")
-    if recipe_needs_calibration(recipe) and args.calibration is None:
-        args.calibration = Path("checkpoints/calibration/calib20.pt")
-    if args.calibration and not args.calibration.is_file():
-        parser.error(f"Missing calibration statistics: {args.calibration}. Pass --calibration PATH.")
+    args.clip_model = args.clip_model or str(args.models_dir / "clip-vit-base-patch32")
     if args.mps_experiment == "baseline" and args.fused_rope:
         args.mps_experiment = "fused-rope"
     elif args.mps_experiment != "baseline":

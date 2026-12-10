@@ -11,6 +11,7 @@ import torchvision
 from PIL import Image
 
 from evaluation.runner import resolve_device, synchronize
+from hart.inference_options import add_asset_arguments, add_recipe_arguments, describe_recipe, launcher_recipe
 from hart.sampling import add_model_arguments, generate_batch, load_models, load_shield, save_images
 from hart.utils import default_prompts, safety_check
 
@@ -18,7 +19,9 @@ from hart.utils import default_prompts, safety_check
 def save_folder(sample_imgs, sample_folder_dir, store_separately, prompts):
     if not store_separately and len(sample_imgs) > 1:
         grid = torchvision.utils.make_grid(sample_imgs, nrow=12)
-        grid_np = grid.to(torch.float16).permute(1, 2, 0).mul_(255).cpu().numpy()
+        if grid.dtype != torch.uint8:
+            grid = grid.to(torch.float16).mul(255)
+        grid_np = grid.permute(1, 2, 0).cpu().numpy()
 
         os.makedirs(sample_folder_dir, exist_ok=True)
         grid_np = Image.fromarray(grid_np.astype(np.uint8))
@@ -26,7 +29,9 @@ def save_folder(sample_imgs, sample_folder_dir, store_separately, prompts):
         print(f"Example images are saved to {sample_folder_dir}")
     else:
         # bs, 3, r, r
-        sample_imgs_np = sample_imgs.mul_(255).cpu().numpy()
+        if sample_imgs.dtype != torch.uint8:
+            sample_imgs = sample_imgs.mul(255)
+        sample_imgs_np = sample_imgs.cpu().numpy()
         num_imgs = sample_imgs_np.shape[0]
         os.makedirs(sample_folder_dir, exist_ok=True)
         for img_idx in range(num_imgs):
@@ -40,8 +45,13 @@ def save_folder(sample_imgs, sample_folder_dir, store_separately, prompts):
         f.write("\n".join(prompts))
 
 
-def sample(args, device):
-    models = load_models(args)
+def sample(args, device, recipe):
+    if recipe is None:
+        models = load_models(args)
+    else:
+        from evaluation.dataset.generator import prepare_generator
+        infer_one = prepare_generator(recipe, device)
+
     prompts = args.prompt or args.prompt_list or random.sample(default_prompts, 4)
     if args.shield_model_path:
         tokenizer, shield = load_shield(args.shield_model_path, device)
@@ -53,7 +63,11 @@ def sample(args, device):
     for trial in range(-args.warmup, args.trials):
         synchronize(device)
         start_time = time.perf_counter()
-        output_imgs = generate_batch(models, prompts, args, args.seed, args.decoder_chunk_size)
+        if recipe is None:
+            output_imgs = generate_batch(models, prompts, args, args.seed, args.decoder_chunk_size)
+        else:
+            # The optimized runtime works on one image at a time.
+            output_imgs = torch.cat([infer_one(prompt, args.seed, args.cfg).cpu() for prompt in prompts])
         synchronize(device)
         elapsed = time.perf_counter() - start_time
         if trial >= 0:
@@ -63,12 +77,14 @@ def sample(args, device):
     if args.trials == 1:
         print(f"Generate {len(prompts)} images take {durations[0]:2f}s.")
     elif len(prompts) == 1:
-        print(f"{args.experiment}: median {statistics.median(durations):.3f} s/image")
+        print(f"Median latency: {statistics.median(durations):.3f} s/image")
     else:
         seconds = statistics.median(durations)
-        print(f"{args.experiment}: {seconds:.3f} s/batch, {len(prompts) / seconds:.3f} images/s")
+        print(f"Median time for {len(prompts)} prompts: {seconds:.3f} s, {len(prompts) / seconds:.3f} images/s")
     if not torch.isfinite(output_imgs).all().item():
         raise ValueError("Generated image contains nonfinite values")
+    if recipe is not None:
+        output_imgs = output_imgs.float().clamp(0, 1).mul(255).round().byte()
     if args.output:
         save_images(output_imgs, args.output)
     else:
@@ -78,6 +94,8 @@ def sample(args, device):
 def main(argv=None, *, mac_defaults=False):
     parser = argparse.ArgumentParser(description=__doc__)
     add_model_arguments(parser)
+    add_asset_arguments(parser)
+    add_recipe_arguments(parser, presets=("dense", "fast-small"))
     parser.add_argument("--device", choices=("auto", "cuda", "mps", "cpu"), default="mps" if mac_defaults else "auto")
     parser.set_defaults(model_path=None, text_model_path=None, use_ema=None, more_smooth=None, precision=None)
     prompts = parser.add_mutually_exclusive_group(required=mac_defaults)
@@ -101,8 +119,12 @@ def main(argv=None, *, mac_defaults=False):
     if device.type == "cpu" and args.precision == "float16":
         parser.error("CPU sampling requires float32")
     args.device = device.type
-    args.model_path = args.model_path or ("pretrained_models/HART-1024" if cuda else "checkpoints/hart-0.7b-1024px/llm")
-    args.text_model_path = args.text_model_path or ("Qwen2-VL-1.5B-Instruct" if cuda else "checkpoints/Qwen2-VL-1.5B-Instruct")
+    recipe = launcher_recipe(parser, args, device)
+    if recipe is not None:
+        if args.precision == "float32" or args.experiment != "baseline" or args.fused_rmsnorm or args.release_final_kv:
+            parser.error("recipe sampling uses FP16 and manages its own Metal runtime flags")
+        if args.decoder_chunk_size > 1:
+            parser.error("recipe sampling decodes one image at a time")
     args.precision = args.precision or ("float32" if device.type == "cpu" else "float16")
     if args.use_ema is None:
         args.use_ema = cuda
@@ -113,7 +135,8 @@ def main(argv=None, *, mac_defaults=False):
     if mac_defaults and not args.sample_folder_dir:
         args.output = args.output or "sample_mps.png"
     args.sample_folder_dir = args.sample_folder_dir or "samples"
-    sample(args, device)
+    print(describe_recipe(recipe, device) if recipe else f"{device} · dense", flush=True)
+    sample(args, device, recipe)
 
 
 if __name__ == "__main__":

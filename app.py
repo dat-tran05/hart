@@ -1,6 +1,5 @@
 """Run a resident HART image generator locally, or launch the hosted Gradio UI."""
 import argparse
-import gc
 import io
 import json
 import os
@@ -14,6 +13,7 @@ import torch
 from PIL import Image
 
 from evaluation.runner import image_to_uint8, load_models, resolve_device, set_seed, synchronize
+from hart.inference_options import add_asset_arguments, add_recipe_arguments, describe_recipe, launcher_recipe
 from hart.sampling import boolean, generate_batch, load_shield
 from hart.utils import safety_check
 
@@ -23,44 +23,10 @@ SEED = 758770
 PAGE = Path(__file__).with_name("assets") / "demo.html"
 
 
-def prepare_mps_recipe(args, device):
-    from evaluation.dataset.inference import encode, generate_from_context
-    from evaluation.dataset.options import parse_args
-    from evaluation.dataset.run import prepare_models
-    from hart.compression import compress_model
-    from hart.compression.speed import install_block_skip, install_guidance_truncation
-
-    options = ["--preset", args.preset, "--model-path", args.model_path,
-               "--text-model-path", args.text_model_path, "--output-dir", "samples",
-               "--max-token-length", str(args.max_token_length)]
-    if args.optimized:
-        options.append("--optimized")
-    if args.calibration:
-        options.extend(["--calibration", str(args.calibration)])
-    recipe = parse_args(options)
-    dtype = torch.float16
-    model, text, tokenizer, _, _, text_encoder, enabled, _ = prepare_models(recipe, device, dtype)
-    if recipe.hart_recipe != "dense":
-        compress_model(model, recipe.hart_recipe, recipe.calibration)
-    if recipe.cfg_truncate_last:
-        install_guidance_truncation(model, recipe.cfg_truncate_last, recipe.cfg_truncate_head)
-    if recipe.skip_blocks:
-        install_block_skip(model, recipe.skip_blocks, recipe.skip_from_pn)
-    gc.collect()
-    torch.mps.empty_cache()
-
-    def generate(prompt, seed, cfg):
-        context, _ = encode(text, tokenizer, prompt, device, dtype, args.max_token_length, text_encoder)
-        with enabled():
-            images, _ = generate_from_context(model, context, seed, device, dtype, cfg)
-        return images
-
-    return generate
-
-
-def prepare_generator(args, device):
-    if args.optimized or args.preset == "fast-small":
-        infer = prepare_mps_recipe(args, device)
+def prepare_generator(args, device, recipe):
+    if recipe is not None:
+        from evaluation.dataset.generator import prepare_generator as prepare_mps_generator
+        infer = prepare_mps_generator(recipe, device)
     else:
         dtype = torch.float32 if device.type == "cpu" else torch.float16
         model, text, tokenizer = load_models(args.model_path, args.text_model_path, device, dtype, args.use_ema)
@@ -150,13 +116,11 @@ class DemoHandler(BaseHTTPRequestHandler):
 def main(argv=None, *, mac_defaults=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("auto", "mps", "cuda", "cpu"), default="mps" if mac_defaults else "auto")
-    parser.add_argument("--checkpoints", type=Path, help="Parent directory of the HART and Qwen checkpoints")
+    add_asset_arguments(parser)
     parser.add_argument("--model-path", "--model_path")
     parser.add_argument("--text-model-path", "--text_model_path")
     parser.add_argument("--shield-model-path", "--shield_model_path", help="ShieldGemma checkpoint for prompt screening")
-    parser.add_argument("--preset", choices=("dense", "fast-small"), default="fast-small" if mac_defaults else "dense")
-    parser.add_argument("--optimized", action="store_true", default=mac_defaults, help="Enable the optimized Metal runtime")
-    parser.add_argument("--calibration", type=Path, help="HART compression calibration for fast-small")
+    add_recipe_arguments(parser, mac_defaults=mac_defaults, presets=("dense", "fast-small"))
     parser.add_argument("--hosted", action="store_true", default=bool(os.getenv("SPACE_ID")), help="Use the Gradio interface")
     parser.add_argument("--port", type=int, default=7860)
     parser.add_argument("--seed", type=int)
@@ -169,20 +133,7 @@ def main(argv=None, *, mac_defaults=False):
     if args.hosted:
         from hart.hosted_demo import launch
     device = resolve_device(args.device)
-    recipe = args.optimized or args.preset != "dense"
-    if recipe and device.type != "mps":
-        parser.error("--optimized and fast-small require an available MPS device")
-    if recipe and (args.use_ema or args.more_smooth or not args.use_llm_system_prompt):
-        parser.error("the Metal recipe uses non-EMA weights, standard sampling, and the Qwen system prompt")
-    if args.calibration and args.preset != "fast-small":
-        parser.error("--calibration applies to --preset fast-small")
-    if args.checkpoints is None and device.type == "cuda":
-        args.model_path = args.model_path or "pretrained_models/HART-1024"
-        args.text_model_path = args.text_model_path or "Qwen2-VL-1.5B-Instruct"
-    else:
-        root = args.checkpoints or Path("checkpoints")
-        args.model_path = args.model_path or str(root / "hart-0.7b-1024px/llm")
-        args.text_model_path = args.text_model_path or str(root / "Qwen2-VL-1.5B-Instruct")
+    recipe = launcher_recipe(parser, args, device)
     if args.use_ema is None:
         args.use_ema = device.type == "cuda"
     if args.more_smooth is None:
@@ -192,17 +143,24 @@ def main(argv=None, *, mac_defaults=False):
     if args.hosted or device.type == "cuda":
         args.shield_model_path = args.shield_model_path or "google/shieldgemma-2b"
     args.precision = "float32" if device.type == "cpu" else "float16"
+    weights = "W4A16" if recipe and recipe.text_quant else "dense"
+    labels = [device.type.upper(), weights]
+    if args.optimized:
+        labels.append("optimized runtime")
+    if recipe and recipe.diffusion_steps:
+        labels.append("reduced sampling")
+    label = " · ".join(labels)
+    print(describe_recipe(recipe, device) if recipe else label, flush=True)
     if args.hosted:
-        launch(args, device, prepare_generator(args, device))
+        launch(args, device, prepare_generator(args, device, recipe))
         return
 
-    label = f"{device.type.upper()} · {args.preset}" + (" + optimized" if args.optimized else "")
     with ThreadingHTTPServer(("127.0.0.1", args.port), DemoHandler) as server:
         server.gpu_lock = Lock()
         server.address = f"127.0.0.1:{server.server_port}"
         server.page = PAGE.read_text().replace("{{runtime}}", label).encode()
         print(f"Preparing {label} and generating the warmup image…", flush=True)
-        generate = prepare_generator(args, device)
+        generate = prepare_generator(args, device, recipe)
         server.generate = lambda prompt: generate(prompt, args.seed, args.cfg)
         warmup, _ = server.generate(WARMUP_PROMPT)
         server.warmup = png_bytes(warmup)

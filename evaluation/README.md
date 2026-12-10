@@ -71,7 +71,7 @@ Use `python -m evaluation.evaluate` for one named configuration per output direc
 | Memory | `--stream-text-weights`, `--generation-only-load`, `--compact-kv`, `--park-kv` |
 | Measurement | `--warmup`, `--profile`, `--clip`, `--fid --reference-dir PATH`, `--compare-to PATH`, `--output-dir PATH` |
 
-Explicit switches override preset and runtime defaults in either argument order. For example, `--preset fast-small --optimized --no-park-kv` disables cache parking for an ablation. The `fast-small` preset already includes both fusions, four diffusion steps, late guidance truncation, four skipped blocks and simulated W4 weights for HART and Qwen. Packed sizes are estimates. Use the measured live and driver peaks for GPU memory.
+The demo, sampler and dataset evaluator share `--optimized` (Metal runtime), `--w4a16` (HART and Qwen weight quantization) and `--reduced-sampling` (four diffusion steps, late guidance truncation and block skipping). Set `HART_MODELS_DIR` once or use `--models-dir` to select the folder containing the model weights and `calibration/calib20.pt`. Explicit switches override recipe and runtime defaults in either argument order. For example, `--optimized --w4a16 --reduced-sampling --no-park-kv` disables cache parking for an ablation. The `fast-small` preset already includes both fusions, four diffusion steps, late guidance truncation, four skipped blocks and simulated W4 weights for HART and Qwen. Packed sizes are estimates. Use the measured live and driver peaks for GPU memory.
 
 ```bash
 # Prepare HART calibration once, or supply an existing file with --calibration.
@@ -82,7 +82,7 @@ Explicit switches override preset and runtime defaults in either argument order.
   --clip --fid --reference-dir samples/mjhq-dev20-reference --output-dir evaluation-results/fast-small
 
 # Generate only the candidate, then compare its saved pixels, metrics and timings.
-.venv/bin/python -m evaluation.evaluate --preset fast-small --optimized \
+.venv/bin/python -m evaluation.evaluate --optimized --w4a16 --reduced-sampling \
   --clip --fid --reference-dir samples/mjhq-dev20-reference \
   --compare-to evaluation-results/fast-small --output-dir evaluation-results/fast-small-optimized
 ```

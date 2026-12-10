@@ -72,9 +72,7 @@ Run from the repository root. Both launchers detect the device automatically. Us
 path at the checkpoint's `llm` subdirectory.
 
 ```bash
-python sample.py --model-path checkpoints/hart-0.7b-1024px/llm \
-  --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
-  --prompt "a little baby panda wearing overall" --seed 758770 --output panda.png
+python sample.py --prompt "a little baby panda wearing overall" --seed 758770 --output panda.png
 ```
 
 Repeat `--prompt` to generate a batch. With `--output`, each image gets a
@@ -86,24 +84,51 @@ defaults to FP16 weights and autocast with non-EMA weights and smoothing off.
 
 ### Interactive demo
 
-The local demo loads once, generates a warmup, and accepts successive prompts at
-`http://127.0.0.1:7860`. Launch the dense model with its checkpoint directory:
+The local demo loads the models once, generates a warmup image, and accepts
+successive prompts at `http://127.0.0.1:7860`. From a configured checkout:
 
 ```bash
-python app.py --checkpoints checkpoints
+python app.py                                        # Dense baseline
+python app.py --optimized                            # Dense weights, optimized Metal runtime
+python app.py --optimized --w4a16 --reduced-sampling  # Presentation demo
 ```
 
-For the Apple Silicon presentation demo, supply the calibration file used with
-the fast-small recipe:
+The same three switches work independently in `sample.py` and dataset evaluation.
+
+| Switch | Effect on Apple Silicon |
+| --- | --- |
+| `--optimized` | Enables the Metal runtime optimizations, including fused rotary and RMSNorm. |
+| `--w4a16` | Applies simulated W4 quantization to HART and Qwen for FP16 inference. The VAE uses dense weights. |
+| `--reduced-sampling` | Uses four diffusion steps, drops the unconditional branch on the last three grids and diffusion head, and skips blocks 19, 20, 21, and 23 starting at the 36×36 grid. |
 
 ```bash
-python app.py --device mps --checkpoints checkpoints --preset fast-small --optimized \
-  --calibration /path/to/calib20-blocks.pt
+python sample.py --optimized --w4a16 --reduced-sampling \
+  --prompt "a little baby panda wearing overall" --seed 758770 --output panda.png
+python -m evaluation.evaluate --optimized --w4a16 --reduced-sampling \
+  --output-dir evaluation-results/presentation-dev20
 ```
 
-`--optimized` also works with dense weights on MPS. The local demo defaults to
-seed 758770 and CFG 4.5. Override them with `--seed` and `--cfg`.
-The original Mac commands `sample_mps.py` and `demo_mps.py` remain available.
+**One-time model setup.** A checkpoint is a model's saved weights and configuration.
+Place the downloaded HART and Qwen folders under `checkpoints/`, or set
+`HART_MODELS_DIR` to a shared folder. An explicit `--models-dir` takes priority.
+The expected layout is:
+
+```text
+checkpoints/
+  hart-0.7b-1024px/{llm,tokenizer}/
+  Qwen2-VL-1.5B-Instruct/
+  calibration/calib20.pt
+```
+
+W4A16 uses HART activation statistics from `calibration/calib20.pt`. Copy or link
+your existing calibration file there once. Qwen uses the included calibration prompts
+during startup. Dense runs require only the models. Individual paths can still be
+set with `--model-path`, `--text-model-path`, and `--calibration`.
+See [Mac setup and calibration](evaluation/README.md) for first-time setup.
+
+The recipe sampler processes multiple prompts one at a time using the supplied seed.
+The local demo defaults to seed 758770 and CFG 4.5. The original Mac launchers,
+`--checkpoints`, and `--preset fast-small --optimized` remain available.
 
 For the Gradio interface with ShieldGemma screening, seed and guidance controls,
 and a share link, use the hosted mode. Hugging Face Spaces selects it automatically.
