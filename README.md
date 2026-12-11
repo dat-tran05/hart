@@ -65,39 +65,78 @@ Note: We use ShieldGemma-2B from Google DeepMind to filter out unsafe prompts in
 
 ## Usage
 
-### Gradio demo
+### Generate an image
 
-You may launch the Gradio demo using the following script:
+Run from the repository root. Both launchers detect the device automatically. Use
+`--device cuda` or `--device mps` to select it explicitly. Point the HART model
+path at the checkpoint's `llm` subdirectory.
 
 ```bash
-python app.py ---model_path /path/to/model \
-   --text_model_path /path/to/Qwen2 \
-   --shield_model_path /path/to/ShieldGemma2B
+python sample.py --prompt "a little baby panda wearing overall" --seed 758770 --output panda.png
 ```
 
-Please notice that for model_path, please point it to the `llm` folder under our pretrained checkpoint. For example, if your model is stored at `checkpoints/hart-0.7b-1024px`, then `model_path` should be `checkpoints/hart-0.7b-1024px/llm`. Similar for all commands below.
+Repeat `--prompt` to generate a batch. With `--output`, each image gets a
+numbered filename. Use `--sample_folder_dir samples` to save a grid and
+`prompt.txt`, or add `--store_separately` for individual images. CUDA sampling
+uses EMA, smoothing, FP16 autocast, and ShieldGemma by default. Set
+`--shield-model-path` to your downloaded ShieldGemma checkpoint. The Mac sampler
+defaults to FP16 weights and autocast with non-EMA weights and smoothing off.
 
-### Command Line Inference
+### Interactive demo
 
-1. Sampling with single prompt:
+The local demo loads the models once, generates a warmup image, and accepts
+successive prompts at `http://127.0.0.1:7860`. From a configured checkout:
 
 ```bash
-python sample.py --model_path /path/to/model \
-   --text_model_path /path/to/Qwen2 \
-   --prompt "YOUR_PROMPT" \
-   --sample_folder_dir /path/to/save_dir \
-   --shield_model_path /path/to/ShieldGemma2B
+python app.py                                        # Dense baseline
+python app.py --optimized                            # Dense weights, optimized Metal runtime
+python app.py --optimized --w4a16 --reduced-sampling  # Presentation demo
 ```
 
-2. Sampling with multiple prompts:
+The same three switches work independently in `sample.py` and dataset evaluation.
+
+| Switch | Effect on Apple Silicon |
+| --- | --- |
+| `--optimized` | Enables the Metal runtime optimizations, including fused rotary and RMSNorm. |
+| `--w4a16` | Applies simulated W4 quantization to HART and Qwen for FP16 inference. The VAE uses dense weights. |
+| `--reduced-sampling` | Uses four diffusion steps, drops the unconditional branch on the last three grids and diffusion head, and skips blocks 19, 20, 21, and 23 starting at the 36×36 grid. |
 
 ```bash
-# You can add --store_separately to store each image individually, otherwise images will be stored in one grid.
-python sample.py --model_path /path/to/model \
-   --text_model_path /path/to/Qwen2 \
-   --prompt_list [Prompt1, Prompt2, ..., PromptN] \
-   --sample_folder_dir /path/to/save_dir \
-   --shield_model_path /path/to/ShieldGemma2B
+python sample.py --optimized --w4a16 --reduced-sampling \
+  --prompt "a little baby panda wearing overall" --seed 758770 --output panda.png
+python -m evaluation.evaluate --optimized --w4a16 --reduced-sampling \
+  --output-dir evaluation-results/presentation-dev20
+```
+
+**One-time model setup.** A checkpoint is a model's saved weights and configuration.
+Place the downloaded HART and Qwen folders under `checkpoints/`, or set
+`HART_MODELS_DIR` to a shared folder. An explicit `--models-dir` takes priority.
+The expected layout is:
+
+```text
+checkpoints/
+  hart-0.7b-1024px/{llm,tokenizer}/
+  Qwen2-VL-1.5B-Instruct/
+  calibration/calib20.pt
+```
+
+W4A16 uses HART activation statistics from `calibration/calib20.pt`. Copy or link
+your existing calibration file there once. Qwen uses the included calibration prompts
+during startup. Dense runs require only the models. Individual paths can still be
+set with `--model-path`, `--text-model-path`, and `--calibration`.
+See [Mac setup and calibration](evaluation/README.md) for first-time setup.
+
+The recipe sampler processes multiple prompts one at a time using the supplied seed.
+The local demo defaults to seed 758770 and CFG 4.5. The original Mac launchers,
+`--checkpoints`, and `--preset fast-small --optimized` remain available.
+
+For the Gradio interface with ShieldGemma screening, seed and guidance controls,
+and a share link, use the hosted mode. Hugging Face Spaces selects it automatically.
+
+```bash
+python app.py --hosted --model-path /path/to/hart-0.7b-1024px/llm \
+  --text-model-path /path/to/Qwen2-VL-1.5B-Instruct \
+  --shield-model-path /path/to/shieldgemma-2b
 ```
 
 ### Latency Benchmarking

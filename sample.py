@@ -1,31 +1,27 @@
+"""Generate HART images on CUDA or Apple Silicon."""
 import argparse
-import copy
-import datetime
 import os
 import random
+import statistics
 import time
 
 import numpy as np
 import torch
 import torchvision
 from PIL import Image
-from transformers import (
-    AutoConfig,
-    AutoModel,
-    AutoModelForCausalLM,
-    AutoTokenizer,
-    HfArgumentParser,
-    set_seed,
-)
 
-from hart.modules.models.transformer import HARTForT2I
-from hart.utils import default_prompts, encode_prompts, llm_system_prompt, safety_check
+from evaluation.runner import resolve_device, synchronize
+from hart.inference_options import add_asset_arguments, add_recipe_arguments, describe_recipe, launcher_recipe
+from hart.sampling import add_model_arguments, generate_batch, load_models, load_shield, save_images
+from hart.utils import default_prompts, safety_check
 
 
-def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
+def save_folder(sample_imgs, sample_folder_dir, store_separately, prompts):
     if not store_separately and len(sample_imgs) > 1:
         grid = torchvision.utils.make_grid(sample_imgs, nrow=12)
-        grid_np = grid.to(torch.float16).permute(1, 2, 0).mul_(255).cpu().numpy()
+        if grid.dtype != torch.uint8:
+            grid = grid.to(torch.float16).mul(255)
+        grid_np = grid.permute(1, 2, 0).cpu().numpy()
 
         os.makedirs(sample_folder_dir, exist_ok=True)
         grid_np = Image.fromarray(grid_np.astype(np.uint8))
@@ -33,7 +29,9 @@ def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
         print(f"Example images are saved to {sample_folder_dir}")
     else:
         # bs, 3, r, r
-        sample_imgs_np = sample_imgs.mul_(255).cpu().numpy()
+        if sample_imgs.dtype != torch.uint8:
+            sample_imgs = sample_imgs.mul(255)
+        sample_imgs_np = sample_imgs.cpu().numpy()
         num_imgs = sample_imgs_np.shape[0]
         os.makedirs(sample_folder_dir, exist_ok=True)
         for img_idx in range(num_imgs):
@@ -47,140 +45,99 @@ def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
         f.write("\n".join(prompts))
 
 
-def main(args):
-    device = torch.device("cuda")
-
-    model = AutoModel.from_pretrained(args.model_path)
-    model = model.to(device)
-    model.eval()
-
-    if args.use_ema:
-        ema_model = copy.deepcopy(model)
-        ema_model.load_state_dict(
-            torch.load(os.path.join(args.model_path, "ema_model.bin"))
-        )
-
-    text_tokenizer = AutoTokenizer.from_pretrained(args.text_model_path)
-    text_model = AutoModel.from_pretrained(args.text_model_path).to(device)
-    text_model.eval()
-    text_tokenizer_max_length = args.max_token_length
-
-    safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
-    safety_checker_model = AutoModelForCausalLM.from_pretrained(
-        args.shield_model_path,
-        device_map="auto",
-        torch_dtype=torch.bfloat16,
-    ).to(device)
-
-    prompts = []
-    if args.prompt:
-        prompts = [args.prompt]
-    elif args.prompt_list:
-        prompts = args.prompts
+def sample(args, device, recipe):
+    if recipe is None:
+        models = load_models(args)
     else:
-        print(
-            "No prompt is provided. Will randomly sample 4 prompts from default prompts."
-        )
-        prompts = random.sample(default_prompts, 4)
+        from evaluation.dataset.generator import prepare_generator
+        infer_one = prepare_generator(recipe, device)
 
-    for idx, prompt in enumerate(prompts):
-        if safety_check.is_dangerous(
-            safety_checker_tokenizer, safety_checker_model, prompt
-        ):
-            prompts[idx] = random.sample(default_prompts, 1)[0]
-            print(
-                f"Detected Unsafe prompt with index {idx}, will replace by one of default prompts."
-            )
+    prompts = args.prompt or args.prompt_list or random.sample(default_prompts, 4)
+    if args.shield_model_path:
+        tokenizer, shield = load_shield(args.shield_model_path, device)
+        for index, prompt in enumerate(prompts):
+            if safety_check.is_dangerous(tokenizer, shield, prompt):
+                prompts[index] = random.choice(default_prompts)
+                print(f"Replaced unsafe prompt at index {index}.")
+    durations = []
+    for trial in range(-args.warmup, args.trials):
+        synchronize(device)
+        start_time = time.perf_counter()
+        if recipe is None:
+            output_imgs = generate_batch(models, prompts, args, args.seed, args.decoder_chunk_size)
+        else:
+            # The optimized runtime works on one image at a time.
+            output_imgs = torch.cat([infer_one(prompt, args.seed, args.cfg).cpu() for prompt in prompts])
+        synchronize(device)
+        elapsed = time.perf_counter() - start_time
+        if trial >= 0:
+            durations.append(elapsed)
+            if args.trials > 1:
+                print(f"Trial {trial + 1}: {elapsed:.3f} s", flush=True)
+    if args.trials == 1:
+        print(f"Generate {len(prompts)} images take {durations[0]:2f}s.")
+    elif len(prompts) == 1:
+        print(f"Median latency: {statistics.median(durations):.3f} s/image")
+    else:
+        seconds = statistics.median(durations)
+        print(f"Median time for {len(prompts)} prompts: {seconds:.3f} s, {len(prompts) / seconds:.3f} images/s")
+    if not torch.isfinite(output_imgs).all().item():
+        raise ValueError("Generated image contains nonfinite values")
+    if recipe is not None:
+        output_imgs = output_imgs.float().clamp(0, 1).mul(255).round().byte()
+    if args.output:
+        save_images(output_imgs, args.output)
+    else:
+        save_folder(output_imgs, args.sample_folder_dir, args.store_separately, prompts)
 
-    start_time = time.time()
-    with torch.inference_mode():
-        with torch.autocast(
-            "cuda", enabled=True, dtype=torch.float16, cache_enabled=True
-        ):
 
-            (
-                context_tokens,
-                context_mask,
-                context_position_ids,
-                context_tensor,
-            ) = encode_prompts(
-                prompts,
-                text_model,
-                text_tokenizer,
-                args.max_token_length,
-                llm_system_prompt,
-                args.use_llm_system_prompt,
-            )
-
-            infer_func = (
-                ema_model.autoregressive_infer_cfg
-                if args.use_ema
-                else model.autoregressive_infer_cfg
-            )
-            output_imgs = infer_func(
-                B=context_tensor.size(0),
-                label_B=context_tensor,
-                cfg=args.cfg,
-                g_seed=args.seed,
-                more_smooth=args.more_smooth,
-                context_position_ids=context_position_ids,
-                context_mask=context_mask,
-            )
-
-    total_time = time.time() - start_time
-    print(f"Generate {len(prompts)} images take {total_time:2f}s.")
-
-    save_images(
-        output_imgs.clone(), args.sample_folder_dir, args.store_seperately, prompts
-    )
+def main(argv=None, *, mac_defaults=False):
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_model_arguments(parser)
+    add_asset_arguments(parser)
+    add_recipe_arguments(parser, presets=("dense", "fast-small"))
+    parser.add_argument("--device", choices=("auto", "cuda", "mps", "cpu"), default="mps" if mac_defaults else "auto")
+    parser.set_defaults(model_path=None, text_model_path=None, use_ema=None, more_smooth=None, precision=None)
+    prompts = parser.add_mutually_exclusive_group(required=mac_defaults)
+    prompts.add_argument("--prompt", action="append", help="Repeat to generate a batch")
+    prompts.add_argument("--prompt_list", nargs="+", metavar="PROMPT")
+    parser.add_argument("--shield-model-path", "--shield_model_path")
+    parser.add_argument("--decoder-chunk-size", type=int, default=0)
+    outputs = parser.add_mutually_exclusive_group()
+    outputs.add_argument("--output", help="PNG path (batched outputs get numbered suffixes)")
+    outputs.add_argument("--sample_folder_dir", help="Folder for prompt.txt and a grid or individual PNGs")
+    parser.add_argument("--store_separately", "--store_seperately", action="store_true")
+    parser.add_argument("--warmup", type=int, default=0)
+    parser.add_argument("--trials", type=int, default=1)
+    args = parser.parse_args(argv)
+    if args.decoder_chunk_size < 0 or args.warmup < 0 or args.trials < 1:
+        parser.error("decoder chunk size and warmup must be nonnegative and trials must be positive")
+    device = resolve_device(args.device)
+    cuda = device.type == "cuda"
+    if device.type != "mps" and (args.experiment != "baseline" or args.fused_rmsnorm or args.release_final_kv):
+        parser.error("Metal sampler options require --device mps")
+    if device.type == "cpu" and args.precision == "float16":
+        parser.error("CPU sampling requires float32")
+    args.device = device.type
+    recipe = launcher_recipe(parser, args, device)
+    if recipe is not None:
+        if args.precision == "float32" or args.experiment != "baseline" or args.fused_rmsnorm or args.release_final_kv:
+            parser.error("recipe sampling uses FP16 and manages its own Metal runtime flags")
+        if args.decoder_chunk_size > 1:
+            parser.error("recipe sampling decodes one image at a time")
+    args.precision = args.precision or ("float32" if device.type == "cpu" else "float16")
+    if args.use_ema is None:
+        args.use_ema = cuda
+    if args.more_smooth is None:
+        args.more_smooth = cuda
+    if cuda and args.shield_model_path is None:
+        args.shield_model_path = "pretrained_models/shieldgemma-2b"
+    if mac_defaults and not args.sample_folder_dir:
+        args.output = args.output or "sample_mps.png"
+    args.sample_folder_dir = args.sample_folder_dir or "samples"
+    print(describe_recipe(recipe, device) if recipe else f"{device} · dense", flush=True)
+    sample(args, device, recipe)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--model_path",
-        type=str,
-        help="The path to HART model.",
-        default="pretrained_models/HART-1024",
-    )
-    parser.add_argument(
-        "--text_model_path",
-        type=str,
-        help="The path to text model, we employ Qwen2-VL-1.5B-Instruct by default.",
-        default="Qwen2-VL-1.5B-Instruct",
-    )
-    parser.add_argument(
-        "--shield_model_path",
-        type=str,
-        help="The path to shield model, we employ ShieldGemma-2B by default.",
-        default="pretrained_models/shieldgemma-2b",
-    )
-    parser.add_argument("--prompt", type=str, help="A single prompt.", default="")
-    parser.add_argument("--prompt_list", type=list[str], default=[])
-    parser.add_argument("--seed", type=int, default=1)
-    parser.add_argument("--use_ema", type=bool, default=True)
-    parser.add_argument("--max_token_length", type=int, default=300)
-    parser.add_argument("--use_llm_system_prompt", type=bool, default=True)
-    parser.add_argument(
-        "--cfg", type=float, help="Classifier-free guidance scale.", default=4.5
-    )
-    parser.add_argument(
-        "--more_smooth",
-        type=bool,
-        help="Turn on for more visually smooth samples.",
-        default=True,
-    )
-    parser.add_argument(
-        "--sample_folder_dir",
-        type=str,
-        help="The folder where the image samples are stored",
-        default="samples/",
-    )
-    parser.add_argument(
-        "--store_seperately",
-        help="Store image samples in a grid or separately, set to False by default.",
-        action="store_true",
-    )
-    args = parser.parse_args()
-
-    main(args)
+    main()

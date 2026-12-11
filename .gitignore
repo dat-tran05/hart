@@ -164,7 +164,7 @@ cython_debug/
 /docs/results/
 
 ckpts/
-checkpoints/
+checkpoints
 samples/
 evaluation-results/
 wandb/
