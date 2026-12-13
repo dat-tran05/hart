@@ -59,6 +59,73 @@ For CLIP scoring, download the local model once.
   --revision 3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268 --local-dir checkpoints/clip-vit-base-patch32
 ```
 
+## Reproduce the 300-prompt comparison
+
+Complete [Mac setup](#mac-setup), including the CLIP download. The commands below
+use the default `checkpoints/` directory. If the models already live elsewhere,
+set `HART_MODELS_DIR` to the directory containing the HART, Qwen and CLIP folders.
+
+**Prepare calibration once.** The reported W4A16 configuration used statistics
+from HART transformer blocks, with up to 512 activation rows per layer input.
+The calibration command defaults to all layers, so specify `--scope blocks`.
+Skip this step if you already have the matching file. Qwen uses the checked-in
+calibration prompts at startup.
+
+```bash
+models="${HART_MODELS_DIR:-checkpoints}"
+.venv/bin/python -m hart.compression.calibrate \
+  --model-path "$models/hart-0.7b-1024px/llm" \
+  --text-model-path "$models/Qwen2-VL-1.5B-Instruct" \
+  --prompts evaluation/prompts/calib20.jsonl --scope blocks --max-samples 512 \
+  --output "$models/calibration/calib20.pt"
+```
+
+**Prepare reference images.** If you already have the extracted MJHQ images,
+point `MJHQ_REF` at their root. Otherwise, download and extract the large
+[official MJHQ-30K archive](https://huggingface.co/datasets/playgroundai/MJHQ-30K/tree/main) once.
+
+```bash
+.venv/bin/hf download playgroundai/MJHQ-30K mjhq30k_imgs.zip \
+  --repo-type dataset --local-dir samples/mjhq
+unzip -q samples/mjhq/mjhq30k_imgs.zip -d samples/mjhq/images
+export MJHQ_REF="$PWD/samples/mjhq/images"
+```
+
+The evaluator searches subdirectories and requires one JPEG or PNG named by ID
+for each selected prompt. Extra IDs are ignored. The first FID run may download
+Inception weights.
+
+**Run the comparison.** The script uses the first N rows of the
+[fixed manifest](prompts/mjhq-eval300.jsonl) for `--limit N` (2–300). A short run
+checks the workflow. Use the full set for the reported quality comparison.
+
+```bash
+# Smoke test
+bash evaluation/reproduce_eval300.sh --reference-dir "$MJHQ_REF" --limit 3
+```
+
+```bash
+# Full evaluation
+bash evaluation/reproduce_eval300.sh --reference-dir "$MJHQ_REF"
+```
+
+The full run generates 900 measured images plus one warmup per configuration.
+Each configuration uses batch size 1, CFG 4.5 and the same 300 prompt/seed pairs
+(30 per category). The script creates a new folder under `evaluation-results/`
+or accepts an empty or new directory via `--output-dir PATH`.
+
+| Output folder | Configuration |
+| --- | --- |
+| `dense/` | Dense FP16 baseline |
+| `runtime/` | Dense FP16 with `--optimized` |
+| `combined/` | `--optimized --w4a16 --reduced-sampling` |
+
+The top-level `comparison.md` and `comparison.json` summarize latency, throughput,
+peak memory, estimated weights and compute, CLIP and generation FID.
+For pixel matches against dense, see `identical_images` and `matched_prompts`
+in `runtime/comparison.json` and `combined/comparison.json`. Both comparisons
+read the same saved baseline.
+
 ## Run an experiment
 
 Use `python -m evaluation.evaluate` for one named configuration per output directory. By default it generates each of the 20 checked-in MJHQ prompts once at batch 1, FP16, non-EMA and CFG 4.5. Use `--prompts PATH` to supply another manifest or `--dataset-dir DIR --per-category N` to build a balanced one from MJHQ metadata.
@@ -74,9 +141,7 @@ Use `python -m evaluation.evaluate` for one named configuration per output direc
 The demo, sampler and dataset evaluator share `--optimized` (Metal runtime), `--w4a16` (HART and Qwen weight quantization) and `--reduced-sampling` (four diffusion steps, late guidance truncation and block skipping). Set `HART_MODELS_DIR` once or use `--models-dir` to select the folder containing the model weights and `calibration/calib20.pt`. Explicit switches override recipe and runtime defaults in either argument order. For example, `--optimized --w4a16 --reduced-sampling --no-park-kv` disables cache parking for an ablation. The `fast-small` preset already includes both fusions, four diffusion steps, late guidance truncation, four skipped blocks and simulated W4 weights for HART and Qwen. Packed sizes are estimates. Use the measured live and driver peaks for GPU memory.
 
 ```bash
-# Prepare HART calibration once, or supply an existing file with --calibration.
-.venv/bin/python -m hart.compression.calibrate --output checkpoints/calibration/calib20.pt
-
+# Use the calibration file prepared above, or supply --calibration PATH.
 # Save one fast-small reference run.
 .venv/bin/python -m evaluation.evaluate --preset fast-small \
   --clip --fid --reference-dir samples/mjhq-dev20-reference --output-dir evaluation-results/fast-small

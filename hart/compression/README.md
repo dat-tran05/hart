@@ -27,8 +27,13 @@ Recipes with `w<16`, `ffn`, `sparse` or `gptq` need activation statistics from
 calibration prompts (disjoint from the evaluation prompts):
 
 ```bash
-.venv/bin/python -m hart.compression.calibrate --output checkpoints/calibration/calib20.pt
+# Reproduce the reported HART transformer-block calibration.
+.venv/bin/python -m hart.compression.calibrate --scope blocks --max-samples 512 \
+  --output checkpoints/calibration/calib20.pt
 ```
+
+For recipes that also target layers outside the transformer blocks, use `--scope all`
+and save the statistics to a separate file. See [the full comparison](../../evaluation/README.md#reproduce-the-300-prompt-comparison) for the report commands.
 
 ## Recipe keys
 

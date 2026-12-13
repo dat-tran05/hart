@@ -1,12 +1,13 @@
-"""Record calibration statistics for pruning and AWQ.
+r"""Record calibration statistics for pruning and AWQ.
 
-    python -m hart.compression.calibrate \
+    python -m hart.compression.calibrate --scope blocks --max-samples 512 \
         --model-path checkpoints/hart-0.7b-1024px/llm \
         --text-model-path checkpoints/Qwen2-VL-1.5B-Instruct \
         --prompts evaluation/prompts/calib20.jsonl \
         --output checkpoints/calibration/calib20.pt
 
-Use prompts disjoint from the dev20/eval100 sets so the evaluation stays held out.
+The reported W4A16 runs used --scope blocks. The default is --scope all.
+Keep calibration prompts separate from every evaluation set.
 """
 
 from __future__ import annotations
